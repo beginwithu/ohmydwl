@@ -1,4 +1,4 @@
-# DWL
+# OHMYDWL
 
 this dwl config already includes 
 
