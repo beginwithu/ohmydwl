@@ -1,8 +1,8 @@
-dwl
+/dwl
 *.o
 *-protocol.c
 *-protocol.h
 .ccls-cache
 config.h
-config.def.h.orig
-dwl.c.orig
+*.orig
+*.rej
