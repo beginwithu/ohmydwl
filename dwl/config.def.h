@@ -143,12 +143,15 @@ static const enum libinput_config_tap_button_map button_map = LIBINPUT_CONFIG_TA
 static const char *termcmd[] = { "foot", NULL };
 static const char *menucmd[] = { "fuzzel", NULL };
 static const char *file[] = {"nautilus", NULL };
+static const char *browser[] = {"brave-origin", NULL };
 
 static const Key keys[] = {
 	/* modifier                  key                  function          argument */
     { MODKEY,                    XKB_KEY_space,       spawn,            {.v = menucmd} },
 	{ MODKEY,                    XKB_KEY_Return,      spawn,            {.v = termcmd} },
 	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_f,           spawn,            {.v = file} },
+	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_Return,      spawn,            {.v = browser} },
+
 	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_space,           togglebar,        {0} },
 	
 	{ MODKEY,                    XKB_KEY_Left,        focusdir,         {.ui = 0} },
