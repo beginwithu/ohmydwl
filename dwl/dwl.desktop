@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=dwl
+Name=OHMYDWL
 Comment=dwm for Wayland
-Exec=dwl
+Exec=ohmydwl
 Type=Application
