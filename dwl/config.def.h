@@ -53,9 +53,9 @@ static const Rule rules[] = {
 /* layout(s) */
 static const Layout layouts[] = {
 	/* symbol     arrange function */
-	{ "[]=",      dwindle },
+	{ "[D]=",      dwindle },
 	{ "><>",      NULL },    /* no layout function means floating behavior */
-	{ "[]=",      tile },
+	{ "[T]=",      tile },
 	{ "[M]",      monocle },
 
 };
