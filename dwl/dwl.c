@@ -3363,14 +3363,22 @@ setgaps(int oh, int ov, int ih, int iv)
 void
 setlayout(const Arg *arg)
 {
-	if (!selmon)
-		return;
-	if (!arg || !arg->v || arg->v != selmon->lt[selmon->sellt])
-		selmon->sellt ^= 1;
-	if (arg && arg->v)
-		selmon->lt[selmon->sellt] = (Layout *)arg->v;
-	strncpy(selmon->ltsymbol, selmon->lt[selmon->sellt]->symbol, sizeof(selmon->ltsymbol));
-	arrange(selmon);
+ if (!selmon)
+  return;
+ if (!arg || !arg->v) {
+ 	int n = LENGTH(layouts);
+ 	int cur = selmon->lt[selmon->sellt] - layouts;
+ 	if (cur < 0 || cur >= n)
+     cur = 0;
+   selmon->sellt ^= 1;
+   selmon->lt[selmon->sellt] = &layouts[(cur + 1 ) % n]; 
+ } else {
+ 	if (arg->v != selmon ->lt[selmon->sellt])
+ 	 selmon->sellt ^=1;
+ 	selmon->lt[selmon->sellt] = (Layout *)arg->v;
+ }
+    strncpy(selmon->ltsymbol, selmon->lt[selmon->sellt]->symbol, LENGTH(selmon->ltsymbol));
+    arrange(selmon);
 	printstatus();
 	drawbar(selmon);
 }

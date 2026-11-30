@@ -54,7 +54,6 @@ static const Rule rules[] = {
 static const Layout layouts[] = {
 	/* symbol     arrange function */
 	{ "[D]=",      dwindle },
-	{ "><>",      NULL },    /* no layout function means floating behavior */
 	{ "[T]=",      tile },
 	{ "[M]",      monocle },
 
@@ -191,11 +190,11 @@ static const Key keys[] = {
 
 	{ MODKEY,                    XKB_KEY_Tab,         view,             {0} },
 	{ MODKEY,                    XKB_KEY_q,           killclient,       {0} },
-	{ MODKEY,                    XKB_KEY_m,           setlayout,        {.v = &layouts[0]} },
+/*	{ MODKEY,                    XKB_KEY_m,           setlayout,        {.v = &layouts[0]} },
 	{ MODKEY,                    XKB_KEY_n,           setlayout,        {.v = &layouts[2]} },
-	{ MODKEY,                    XKB_KEY_b,           setlayout,        {.v = &layouts[3]} },
+	{ MODKEY,                    XKB_KEY_b,           setlayout,        {.v = &layouts[3]} }, */
 	
-/*	{ MODKEY,                    XKB_KEY_space,       setlayout,        {0} }, */
+	{ MODKEY,                    XKB_KEY_l,           setlayout,        {0} }, 
 
 	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_f,           togglefloating,   {0} },
 	{ MODKEY,                    XKB_KEY_f,           togglefullscreen, {0} },
