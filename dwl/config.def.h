@@ -30,7 +30,7 @@ static int log_level = WLR_ERROR;
 
 /* Autostart */
 static const char *const autostart[] = {
-	"sh","-c",("noctalia"), NULL,
+	"sh","-c",(""), NULL,
 	NULL /* terminate */
 };
 
