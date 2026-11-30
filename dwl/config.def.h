@@ -8,11 +8,11 @@ static const int sloppyfocus               = 1;  /* focus follows mouse */
 static const int bypass_surface_visibility = 0;  /* 1 means idle inhibitors will disable idle tracking even if it's surface isn't visible  */
 static const int smartgaps                 = 0;  /* 1 means no outer gap when there is only one window */
 static const int monoclegaps               = 0;  /* 1 means outer gaps in monocle layout */
-static const unsigned int borderpx         = 1;  /* border pixel of windows */
-static const unsigned int gappih           = 2; /* horiz inner gap between windows */
-static const unsigned int gappiv           = 2; /* vert inner gap between windows */
-static const unsigned int gappoh           = 4; /* horiz outer gap between windows and screen edge */
-static const unsigned int gappov           = 4; /* vert outer gap between windows and screen edge */
+static const unsigned int borderpx         = 2;  /* border pixel of windows */
+static const unsigned int gappih           = 3; /* horiz inner gap between windows */
+static const unsigned int gappiv           = 3; /* vert inner gap between windows */
+static const unsigned int gappoh           = 5; /* horiz outer gap between windows and screen edge */
+static const unsigned int gappov           = 5; /* vert outer gap between windows and screen edge */
 static const unsigned int snap             = 32; /* snap pixel */
 static const int adaptive_sync         = 0;  /* 1 = enable VRR (FreeSync/G-Sync) if the monitor supports it */
 static const float rootcolor[]             = COLOR(0x222222ff);
