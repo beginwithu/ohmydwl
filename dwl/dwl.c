@@ -2020,8 +2020,7 @@ dwl_ipc_output_printstatus_to(DwlIpcOutput *ipc_output)
 	Monitor *monitor = ipc_output->mon;
 	Client *c, *focused;
 	struct { unsigned int state; int numclients; int is_focused_client; } t[TAGCOUNT] = {{0}};
-	unsigned int state;
-	int tag;
+	unsigned int state, tag;
 	const char *title, *appid;
 	focused = focustop(monitor);
 	zdwl_ipc_output_v2_send_active(ipc_output->resource, monitor == selmon);
@@ -3871,15 +3870,11 @@ tile(Monitor *m)
 }
 
 void
-togglebar(const Arg *arg) {
+togglebar(const Arg *arg)
+{
 	DwlIpcOutput *ipc_output;
 	wl_list_for_each(ipc_output, &selmon->dwl_ipc_outputs, link)
 		zdwl_ipc_output_v2_send_toggle_visibility(ipc_output->resource);
-}
-
-void
-togglebar(const Arg *arg)
-{
 	wlr_scene_node_set_enabled(&selmon->scene_buffer->node,
 		!selmon->scene_buffer->node.enabled);
 	arrangelayers(selmon);
