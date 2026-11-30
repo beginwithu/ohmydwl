@@ -17,7 +17,7 @@ static const unsigned int snap             = 32; /* snap pixel */
 static const int adaptive_sync         = 0;  /* 1 = enable VRR (FreeSync/G-Sync) if the monitor supports it */
 static const int showbar                   = 1; /* 0 means no bar */
 static const int topbar                    = 1; /* 0 means bottom bar */
-static const char *fonts[]                 = {"monospace:size=10"};
+static const char *fonts[]                 = {"JetBrainsMonoNF: size=10"};
 static const float rootcolor[]             = COLOR(0x222222ff);
 /* This conforms to the xdg-protocol. Set the alpha to zero to restore the old behavior */
 static const float fullscreen_bg[]         = {0.0f, 0.0f, 0.0f, 1.0f}; /* You can also use glsl colors */
