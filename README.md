@@ -8,3 +8,5 @@ this dwl config already includes
 [ipc](https://github.com/beginwithu/dwl-patch/blob/main/ipc/ipc.patch),
 [swapandfocusdir](https://github.com/beginwithu/dwl-patch/blob/main/swapandfocusdir/swapandfocusdir.patch),
 [vanitygaps](https://github.com/beginwihtu/dwl-patch/blob/main/vanitygaps/vanitygaps.patch)
+
+place noctalia on `~/.local/state/`

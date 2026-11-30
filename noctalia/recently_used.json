@@ -1,0 +1,8 @@
+{
+  "Applications": [
+    "/usr/share/applications/com.obsproject.Studio.desktop",
+    "/usr/share/applications/brave-origin.desktop",
+    "/usr/share/applications/btop.desktop",
+    "/usr/share/applications/org.gnome.baobab.desktop"
+  ]
+}

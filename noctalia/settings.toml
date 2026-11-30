@@ -1,0 +1,137 @@
+config_version = 20
+
+[bar.default]
+capsule_radius = 0
+capsule_thickness = 0.9999999813735485
+end = [ "tray", "network", "bluetooth", "volume", "battery", "session" ]
+font_family = "JetBrainsMono NF"
+font_weight = 400
+margin_ends = 0
+padding = 5
+radius = 0
+shadow = false
+start = [ "workspaces" ]
+thickness = 25
+widget_spacing = 10
+
+[location]
+auto_locate = true
+
+[lockscreen_widgets]
+enabled = false
+schema_version = 2
+widget_order = [ "lockscreen-login-box@HDMI-A-1", "lockscreen-login-box@WL-1" ]
+
+    [lockscreen_widgets.grid]
+    cell_size = 16
+    major_interval = 4
+    visible = true
+
+    [lockscreen_widgets.widget."lockscreen-login-box@HDMI-A-1"]
+    box_height = 196.0
+    box_width = 810.0
+    cx = 960.0
+    cy = 898.0
+    output = "HDMI-A-1"
+    placement_height = 1080.0
+    placement_width = 1920.0
+    rotation = 0.0
+    type = "login_box"
+
+        [lockscreen_widgets.widget."lockscreen-login-box@HDMI-A-1".settings]
+        background_color = "surface_container"
+        background_opacity = 0.88
+        background_radius = 12.0
+        center_password_text = false
+        input_opacity = 1.0
+        input_radius = 6.0
+        layout = "regular"
+        show_caps_lock = true
+        show_keyboard_layout = true
+        show_login_button = true
+        show_media = true
+        show_media_controls = true
+        show_password_reveal = true
+        show_session_buttons = true
+        show_unlock_hint = true
+        show_weather = true
+
+    [lockscreen_widgets.widget."lockscreen-login-box@WL-1"]
+    box_height = 196.0
+    box_width = 810.0
+    cx = 475.00006103515625
+    cy = 858.0
+    output = "WL-1"
+    placement_height = 1040.0
+    placement_width = 949.0
+    rotation = 0.0
+    type = "login_box"
+
+        [lockscreen_widgets.widget."lockscreen-login-box@WL-1".settings]
+        background_color = "surface_container"
+        background_opacity = 0.88
+        background_radius = 12.0
+        center_password_text = false
+        input_opacity = 1.0
+        input_radius = 6.0
+        layout = "regular"
+        show_caps_lock = true
+        show_keyboard_layout = true
+        show_login_button = true
+        show_media = true
+        show_media_controls = true
+        show_password_reveal = true
+        show_session_buttons = true
+        show_unlock_hint = true
+        show_weather = true
+
+[shell]
+avatar_path = "/home/ez/Pictures/avatar.png"
+corner_radius_scale = 0.0
+font_family = "JetBrainsMono NF"
+polkit_agent = true
+
+    [shell.animation]
+    enabled = false
+
+    [shell.launcher]
+    app_grid = true
+    categories = false
+
+[theme]
+builtin = "Gruvbox"
+community_palette = "Monochrome"
+mode = "dark"
+source = "wallpaper"
+wallpaper_scheme = "m3-monochrome"
+
+    [theme.templates]
+    builtin_ids = [ "foot", "gtk3", "gtk4", "kcolorscheme", "qt" ]
+
+[wallpaper]
+directory = "/media/hdd/wallpapers"
+
+    [wallpaper.default]
+    path = "/media/hdd/wallpapers/12.png"
+
+    [wallpaper.last]
+    path = "/media/hdd/wallpapers/12.png"
+
+    [wallpaper.monitors.HDMI-A-1]
+    path = "/media/hdd/wallpapers/12.png"
+
+[weather]
+enabled = false
+
+[widget.clock]
+capsule_radius = "auto"
+format = "{:%A %-I:%M %p}"
+
+[widget.network]
+show_label = false
+
+[widget.volume]
+show_label = false
+
+[widget.workspaces]
+style = "minimal"
