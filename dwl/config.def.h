@@ -1,8 +1,8 @@
 /* Taken from https://github.com/djpohly/dwl/issues/466 */
-#define COLOR(hex)    { ((hex >> 24) & 0xFF) / 255.0f, \
-                        ((hex >> 16) & 0xFF) / 255.0f, \
-                        ((hex >> 8) & 0xFF) / 255.0f, \
-                        (hex & 0xFF) / 255.0f }
+#define COLOR(hex)    { (((hex) >> 24) & 0xFF) / 255.0f, \
+                        (((hex) >> 16) & 0xFF) / 255.0f, \
+                        (((hex) >> 8) & 0xFF) / 255.0f, \
+                        ((hex) & 0xFF) / 255.0f }
 /* appearance */
 static const int sloppyfocus               = 1;  /* focus follows mouse */
 static const int bypass_surface_visibility = 0;  /* 1 means idle inhibitors will disable idle tracking even if it's surface isn't visible  */
@@ -30,7 +30,8 @@ static int log_level = WLR_ERROR;
 
 /* Autostart */
 static const char *const autostart[] = {
-	"sh","-c",("noctalia"), NULL,
+	"sh", "-c", "dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE && systemctl --user restart xdg-desktop-portal-wlr xdg-desktop-portal-gtk xdg-desktop-portal", NULL,
+	"noctalia", NULL,
 	NULL /* terminate */
 };
 
@@ -41,6 +42,8 @@ static const Rule rules[] = {
 	{ "org.pulseaudio.pavucontrol",   NULL,       0,            1,           -1 },
 	{ "localsend",                    NULL,       0,            1,           -1 },
 	{ "org.gnome.baobab",             NULL,       0,            1,           -1 },
+	{ "xdg-desktop-portal-gtk",       NULL,       0,            1,           -1 },
+	{ "org.ohmydwl.sharepicker",      NULL,       0,            1,           -1 },
     /* default/example rule: can be changed but cannot be eliminated; at least one rule must exist */
 };
 
@@ -58,10 +61,14 @@ static const Layout layouts[] = {
  * WARNING: negative values other than (-1, -1) cause problems with Xwayland clients due to
  * https://gitlab.freedesktop.org/xorg/xserver/-/issues/899 */
 static const MonitorRule monrules[] = {
-   /* name        mfact  nmaster scale layout       rotate/reflect                x    y
-    * example of a HiDPI laptop monitor:
-    { "eDP-1",    0.5f,  1,      2,    &layouts[0], WL_OUTPUT_TRANSFORM_NORMAL,   -1,  -1 }, */
-	{ NULL,       0.55f, 1,      1,    &layouts[0], WL_OUTPUT_TRANSFORM_NORMAL,   -1,  -1 },
+	/* name        mfact  nmaster scale layout       rotate/reflect              x    y   resx  resy  rate
+	 * resx/resy = 0 uses the monitor's preferred resolution;
+	 * rate      = 0.0f uses the highest available refresh rate for that resolution (or preferred).
+	 * examples:
+	{ "eDP-1",    0.55f, 1,      1.5f, &layouts[0], WL_OUTPUT_TRANSFORM_NORMAL,  0,   0,  1920, 1080, 60.0f  },
+	{ "DP-1",     0.55f, 1,      1.0f, &layouts[0], WL_OUTPUT_TRANSFORM_NORMAL, -1,  -1,  2560, 1440, 144.0f }, */
+	{ "HDMI-A-1", 0.55f, 1,      1.0f, &layouts[0], WL_OUTPUT_TRANSFORM_NORMAL,  0,   0,  1920, 1080, 100.0f  },
+	{ NULL,       0.55f, 1,      1.0f, &layouts[0], WL_OUTPUT_TRANSFORM_NORMAL, -1,  -1,  0,    0,    0.0f   },
 	/* default monitor rule: can be changed but cannot be eliminated; at least one monitor rule must exist */
 };
 
@@ -123,12 +130,11 @@ static const enum libinput_config_tap_button_map button_map = LIBINPUT_CONFIG_TA
 /* If you want to use the windows key for MODKEY, use WLR_MODIFIER_LOGO */
 #define MODKEY WLR_MODIFIER_LOGO
 
-#define TAGKEYS(KEY, SHIFTKEY, TAG) \
-        { MODKEY, KEY, view, {.ui = 1 << TAG} }, \
-        { MODKEY|WLR_MODIFIER_CTRL, KEY, toggleview, {.ui = 1 << TAG} }, \
-        { MODKEY|WLR_MODIFIER_SHIFT, KEY, tag, {.ui = 1 << TAG} }, \
-        { MODKEY|WLR_MODIFIER_CTRL|WLR_MODIFIER_SHIFT, KEY, toggletag, {.ui = 1 << TAG} }, \
-        { MODKEY|WLR_MODIFIER_SHIFT, SHIFTKEY, view, {.ui = 1 << TAG} }
+#define TAGKEYS(KEY, SKEY, TAG) \
+	{ MODKEY,                                        KEY, view,       {.ui = 1u << (TAG)} }, \
+	{ MODKEY|WLR_MODIFIER_CTRL,                      KEY, toggleview, {.ui = 1u << (TAG)} }, \
+	{ MODKEY|WLR_MODIFIER_SHIFT,                     KEY, tag,        {.ui = 1u << (TAG)} }, \
+	{ MODKEY|WLR_MODIFIER_CTRL|WLR_MODIFIER_SHIFT,   KEY, toggletag,  {.ui = 1u << (TAG)} }
 
 /* helper for spawning shell commands in the pre dwm-5.0 fashion */
 #define SHCMD(cmd) { .v = (const char*[]){ "/bin/sh", "-c", cmd, NULL } }

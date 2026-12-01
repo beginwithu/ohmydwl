@@ -1,4 +1,5 @@
-/dwl
+/dwl/dwl
+/dwl/ohmydwl-share-picker
 *.o
 *-protocol.c
 *-protocol.h

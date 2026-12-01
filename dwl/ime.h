@@ -1,3 +1,6 @@
+#ifndef IME_H
+#define IME_H
+
 #include <wlr/types/wlr_input_method_v2.h>
 #include <wlr/types/wlr_text_input_v3.h>
 
@@ -45,9 +48,9 @@ struct text_input {
 	struct wl_listener destroy;
 };
 
-struct wlr_input_method_manager_v2 *input_method_manager;
-struct wlr_text_input_manager_v3 *text_input_manager;
-struct input_method_relay *input_method_relay;
+static struct wlr_input_method_manager_v2 *input_method_manager;
+static struct wlr_text_input_manager_v3 *text_input_manager;
+static struct input_method_relay *input_method_relay;
 
 /* functions used in dwl.c */
 static int input_method_keyboard_grab_forward_key(
@@ -88,12 +91,7 @@ static void update_text_inputs_focused_surface(struct input_method_relay *relay)
 Monitor *
 output_from_wlr_output(struct wlr_output *wlr_output)
 {
-	Monitor *m = NULL;
-	wl_list_for_each(m, &mons, link) {
-		if (m->wlr_output == wlr_output)
-			return m;
-	}
-	return NULL;
+	return wlr_output ? wlr_output->data : NULL;
 }
 
 Monitor *
@@ -126,7 +124,11 @@ keyboard_is_emulated_by_input_method(struct wlr_keyboard *keyboard,
 struct wlr_input_method_keyboard_grab_v2 *
 get_keyboard_grab(KeyboardGroup *keyboard)
 {
-	struct wlr_input_method_v2 *input_method = input_method_relay->input_method;
+	struct wlr_input_method_v2 *input_method;
+
+	if (!input_method_relay)
+		return NULL;
+	input_method = input_method_relay->input_method;
 
 	if (!input_method || !input_method->keyboard_grab || keyboard != kb_group ||
 			keyboard_is_emulated_by_input_method(keyboard->virtual_keyboard,
@@ -257,13 +259,16 @@ update_popup_position(struct input_method_popup *popup)
 		cursor_rect = text_input->input->current.cursor_rectangle;
 
 		tree = relay->focused_surface->data;
-		wlr_scene_node_coords(&tree->node, &lx, &ly);
-		cursor_rect.x += lx;
-		cursor_rect.y += ly;
+		if (tree && wlr_scene_node_coords(&tree->node, &lx, &ly)) {
+			cursor_rect.x += lx;
+			cursor_rect.y += ly;
 
-		if (xdg_surface) {
-			cursor_rect.x -= xdg_surface->geometry.x;
-			cursor_rect.y -= xdg_surface->geometry.y;
+			if (xdg_surface) {
+				cursor_rect.x -= xdg_surface->geometry.x;
+				cursor_rect.y -= xdg_surface->geometry.y;
+			}
+		} else {
+			cursor_rect = (struct wlr_box){0};
 		}
 	} else {
 		cursor_rect = (struct wlr_box){0};
@@ -292,7 +297,7 @@ update_popup_position(struct input_method_popup *popup)
 	wlr_xdg_positioner_rules_unconstrain_box(&positioner_rules, &output_box, &popup_box);
 
 	wlr_scene_node_set_position(&popup->tree->node, popup_box.x, popup_box.y);
-	wlr_scene_node_raise_to_top(&relay->popup_tree->node);
+	wlr_scene_node_raise_to_top(&popup->tree->node);
 
 	wlr_input_popup_surface_v2_send_text_input_rectangle(
 			popup->popup_surface, &(struct wlr_box){
@@ -349,11 +354,10 @@ handle_keyboard_grab_destroy(struct wl_listener *listener,
 {
 	struct input_method_relay *relay =
 		wl_container_of(listener, relay, keyboard_grab_destroy);
-	struct wlr_input_method_keyboard_grab_v2 *keyboard_grab =
-		relay->input_method->keyboard_grab;
+	struct wlr_input_method_keyboard_grab_v2 *keyboard_grab = data;
 	wl_list_remove(&relay->keyboard_grab_destroy.link);
 
-	if (keyboard_grab->keyboard) {
+	if (keyboard_grab && keyboard_grab->keyboard) {
 		/* Send modifier state to original client */
 		wlr_seat_keyboard_notify_modifiers(keyboard_grab->input_method->seat,
 				&keyboard_grab->keyboard->modifiers);
@@ -484,8 +488,14 @@ handle_new_input_method(struct wl_listener *listener, void *data)
 void
 send_state_to_input_method(struct input_method_relay *relay)
 {
-	struct wlr_input_method_v2 *input_method = relay->input_method;
-	struct wlr_text_input_v3 *input = relay->active_text_input->input;
+	struct wlr_input_method_v2 *input_method;
+	struct wlr_text_input_v3 *input;
+
+	if (!relay->input_method || !relay->active_text_input)
+		return;
+
+	input_method = relay->input_method;
+	input = relay->active_text_input->input;
 
 	if (input->active_features & WLR_TEXT_INPUT_V3_FEATURE_SURROUNDING_TEXT) {
 		wlr_input_method_v2_send_surrounding_text(input_method,
@@ -599,7 +609,7 @@ input_method_relay_create(void)
 	struct input_method_relay *relay = ecalloc(1, sizeof(*relay));
 	wl_list_init(&relay->text_inputs);
 	wl_list_init(&relay->popups);
-	relay->popup_tree = wlr_scene_tree_create(&scene->tree);
+	relay->popup_tree = layers[LyrIMPopup];
 
 	relay->new_text_input.notify = handle_new_text_input;
 	wl_signal_add(&text_input_manager->events.new_text_input, &relay->new_text_input);
@@ -616,6 +626,12 @@ input_method_relay_create(void)
 void
 input_method_relay_finish(struct input_method_relay *relay)
 {
+	if (!relay)
+		return;
+	if (relay->focused_surface) {
+		wl_list_remove(&relay->focused_surface_destroy.link);
+		relay->focused_surface = NULL;
+	}
 	wl_list_remove(&relay->new_text_input.link);
 	wl_list_remove(&relay->new_input_method.link);
 	free(relay);
@@ -637,3 +653,5 @@ input_method_relay_set_focus(struct input_method_relay *relay,
 	update_text_inputs_focused_surface(relay);
 	update_active_text_input(relay);
 }
+
+#endif /* IME_H */

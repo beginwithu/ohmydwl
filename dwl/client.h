@@ -4,6 +4,8 @@
  * functions instead of a separate .c module, or function pointers like sway, so
  * that they will simply compile out if the chosen #defines leave them unused.
  */
+#ifndef CLIENT_H
+#define CLIENT_H
 
 /* Leave these functions first; they're used in the others */
 static inline int
@@ -71,6 +73,8 @@ toplevel_from_wlr_surface(struct wlr_surface *s, Client **pc, LayerSurface **pl)
 #ifdef XWAYLAND
 	if ((xsurface = wlr_xwayland_surface_try_from_wlr_surface(root_surface))) {
 		c = xsurface->data;
+		if (!c)
+			return -1;
 		type = c->type;
 		goto end;
 	}
@@ -78,6 +82,8 @@ toplevel_from_wlr_surface(struct wlr_surface *s, Client **pc, LayerSurface **pl)
 
 	if ((layer_surface = wlr_layer_surface_v1_try_from_wlr_surface(root_surface))) {
 		l = layer_surface->data;
+		if (!l)
+			return -1;
 		type = LayerShell;
 		goto end;
 	}
@@ -99,6 +105,8 @@ toplevel_from_wlr_surface(struct wlr_surface *s, Client **pc, LayerSurface **pl)
 			break;
 		case WLR_XDG_SURFACE_ROLE_TOPLEVEL:
 			c = xdg_surface->data;
+			if (!c)
+				return -1;
 			type = c->type;
 			goto end;
 		case WLR_XDG_SURFACE_ROLE_NONE:
@@ -163,8 +171,8 @@ client_get_clip(Client *c, struct wlr_box *clip)
 	*clip = (struct wlr_box){
 		.x = 0,
 		.y = 0,
-		.width = c->geom.width - c->bw,
-		.height = c->geom.height - c->bw,
+		.width = c->geom.width - 2 * (int)c->bw,
+		.height = c->geom.height - 2 * (int)c->bw,
 	};
 
 #ifdef XWAYLAND
@@ -272,14 +280,14 @@ static inline void
 client_notify_enter(struct wlr_surface *s, struct wlr_keyboard *kb)
 {
 	uint32_t filtered[WLR_KEYBOARD_KEYS_CAP];
-	size_t size = 0;
+	size_t i, size = 0;
 	if (!kb) {
 		wlr_seat_keyboard_notify_enter(seat, s, NULL, 0, NULL);
 		return;
 	}
-	for (size_t i = 0; i < kb->num_keycodes; i++) {
+	for (i = 0; i < kb->num_keycodes; i++) {
 		uint32_t key = kb->keycodes[i];
-		if (!consumed[key])
+		if (key >= LENGTH(consumed) || !consumed[key])
 			filtered[size++] = key;
 	}
 	wlr_seat_keyboard_notify_enter(seat, s, filtered, size, &kb->modifiers);
@@ -364,7 +372,7 @@ client_set_tiled(Client *c, uint32_t edges)
 		wlr_xwayland_surface_set_maximized(c->surface.xwayland,
 				edges != WLR_EDGE_NONE, edges != WLR_EDGE_NONE);
 		return;
-  }
+	}
 #endif
 	if (wl_resource_get_version(c->surface.xdg->toplevel->resource)
 			>= XDG_TOPLEVEL_STATE_TILED_RIGHT_SINCE_VERSION) {
@@ -405,3 +413,5 @@ client_wants_fullscreen(Client *c)
 #endif
 	return c->surface.xdg->toplevel->requested.fullscreen;
 }
+
+#endif /* CLIENT_H */
