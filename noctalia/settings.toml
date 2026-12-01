@@ -3,7 +3,7 @@ config_version = 20
 [bar.default]
 capsule_radius = 0
 capsule_thickness = 0.9999999813735485
-end = [ "tray", "network", "bluetooth", "volume", "battery", "session" ]
+end = [ "tray", "notifications", "network", "bluetooth", "volume", "battery" ]
 font_family = "JetBrainsMono NF"
 font_weight = 400
 margin_ends = 0
@@ -20,7 +20,7 @@ auto_locate = true
 [lockscreen_widgets]
 enabled = false
 schema_version = 2
-widget_order = [ "lockscreen-login-box@HDMI-A-1", "lockscreen-login-box@WL-1" ]
+widget_order = [ "lockscreen-login-box@HDMI-A-1", "lockscreen-login-box@WL-1", "lockscreen-login-box@HEADLESS-1" ]
 
     [lockscreen_widgets.grid]
     cell_size = 16
@@ -39,6 +39,35 @@ widget_order = [ "lockscreen-login-box@HDMI-A-1", "lockscreen-login-box@WL-1" ]
     type = "login_box"
 
         [lockscreen_widgets.widget."lockscreen-login-box@HDMI-A-1".settings]
+        background_color = "surface_container"
+        background_opacity = 0.88
+        background_radius = 12.0
+        center_password_text = false
+        input_opacity = 1.0
+        input_radius = 6.0
+        layout = "regular"
+        show_caps_lock = true
+        show_keyboard_layout = true
+        show_login_button = true
+        show_media = true
+        show_media_controls = true
+        show_password_reveal = true
+        show_session_buttons = true
+        show_unlock_hint = true
+        show_weather = true
+
+    [lockscreen_widgets.widget."lockscreen-login-box@HEADLESS-1"]
+    box_height = 196.0
+    box_width = 810.0
+    cx = 640.0
+    cy = 538.0
+    output = "HEADLESS-1"
+    placement_height = 720.0
+    placement_width = 1280.0
+    rotation = 0.0
+    type = "login_box"
+
+        [lockscreen_widgets.widget."lockscreen-login-box@HEADLESS-1".settings]
         background_color = "surface_container"
         background_opacity = 0.88
         background_radius = 12.0
@@ -107,18 +136,19 @@ wallpaper_scheme = "m3-monochrome"
 
     [theme.templates]
     builtin_ids = [ "foot", "gtk3", "gtk4", "kcolorscheme", "qt" ]
+    enable_community_templates = false
 
 [wallpaper]
-directory = "/media/hdd/wallpapers"
+directory = "/media/hdd/wallpaper"
 
     [wallpaper.default]
-    path = "/media/hdd/wallpapers/12.png"
+    path = "/media/hdd/wallpaper/35.jpg"
 
     [wallpaper.last]
-    path = "/media/hdd/wallpapers/12.png"
+    path = "/media/hdd/wallpaper/35.jpg"
 
     [wallpaper.monitors.HDMI-A-1]
-    path = "/media/hdd/wallpapers/12.png"
+    path = "/media/hdd/wallpaper/35.jpg"
 
 [weather]
 enabled = false
