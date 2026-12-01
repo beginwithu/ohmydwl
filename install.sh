@@ -81,6 +81,7 @@ PKGS=(
 	grim
 	wl-clipboard
 	dbus
+	noctalia
 )
 
 declare -A installed_map=()
@@ -126,6 +127,16 @@ fi
 if [[ ! -f "$XDG_CFG/xdg-desktop-portal-wlr/config" ]]; then
 	mkdir -p "$XDG_CFG/xdg-desktop-portal-wlr"
 	cp -f "$DWL_DIR/xdg-desktop-portal-wlr.conf" "$XDG_CFG/xdg-desktop-portal-wlr/config"
+fi
+
+# Copy custom noctalia config to ~/.local/state/noctalia
+XDG_STATE=${XDG_STATE_HOME:-"$HOME/.local/state"}
+NOCTALIA_SRC="$REPO_DIR/noctalia"
+NOCTALIA_DST="$XDG_STATE/noctalia"
+if [[ -d "$NOCTALIA_SRC" ]] && [[ ! "$NOCTALIA_SRC" -ef "$NOCTALIA_DST" ]]; then
+	printf '==> Copying noctalia config to %s...\n' "$NOCTALIA_DST"
+	mkdir -p "$NOCTALIA_DST"
+	cp -a "$NOCTALIA_SRC/." "$NOCTALIA_DST/"
 fi
 
 printf '==> Installation complete!\n'

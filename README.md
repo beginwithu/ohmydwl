@@ -35,7 +35,7 @@ Required packages for PipeWire screen sharing and GTK file dialogs:
 
 ## Build & Install (Arch Linux)
 
-Run the installer script to install all Arch Linux dependencies, compile `dwl` + `ohmydwl-share-picker`, and install the session & portal configs:
+Run the installer script to install all Arch Linux dependencies (including `noctalia`), compile `dwl` + `ohmydwl-share-picker`, install the session & portal configs, and copy `noctalia/` to `~/.local/state/noctalia`:
 
 ```sh
 ./install.sh
