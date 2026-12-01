@@ -33,7 +33,7 @@ pkgs=(
 	gtk4 pipewire wireplumber
 	xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk
 	bubblewrap slurp grim wl-clipboard dbus
-	noctalia
+	noctalia ttf-jetbrains-mono-nerd 
 )
 
 if ! pacman -T "${pkgs[@]}" >/dev/null 2>&1; then
