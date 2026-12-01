@@ -141,7 +141,8 @@ static const enum libinput_config_tap_button_map button_map = LIBINPUT_CONFIG_TA
 
 /* commands */
 static const char *termcmd[] = { "foot", NULL };
-static const char *browser[] = {"brave-origin", NULL };
+static const char *browser[] = { "brave-origin", NULL };
+static const char *browser_private[] = { "brave-origin", "--incognito", NULL };
 static const char *file[] = {"nautilus", NULL };
 static const char *menucmd[] = { "noctalia", "msg", "panel-toggle", "launcher", NULL };
 static const char *clipboard[] = { "noctalia", "msg", "panel-toggle", "clipboard", NULL };
@@ -155,10 +156,11 @@ static const Key keys[] = {
 	{ MODKEY,                    XKB_KEY_Return,      spawn,            {.v = termcmd} },
 	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_f,           spawn,            {.v = file} },
 	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_Return,      spawn,            {.v = browser} },
+	{ MODKEY|WLR_MODIFIER_SHIFT|WLR_MODIFIER_ALT, XKB_KEY_Return, spawn,     {.v = browser_private} },
 	{ MODKEY|WLR_MODIFIER_CTRL,  XKB_KEY_v,           spawn,            {.v = clipboard} },
 	{ MODKEY,                    XKB_KEY_Escape,      spawn,            {.v = power} }, 
 	{ MODKEY|WLR_MODIFIER_CTRL,  XKB_KEY_space,       spawn,            {.v = wallpaper} },
-	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_p,           spawn,            {.v = screenshots} },
+	{ 0,                         XKB_KEY_Print,       spawn,            {.v = screenshots} },
 
 	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_space,           togglebar,        {0} },
 	
