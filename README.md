@@ -1,6 +1,6 @@
 # OHMYDWL
 
-This `dwl` build already includes:
+`dwl` config with:
 
 - [alwayscenter](https://github.com/beginwithu/dwl-patch/blob/main/alwayscenter/alwayscenter.patch)
 - [autostart](https://github.com/beginwithu/dwl-patch/blob/main/autostart/autostart.patch)
@@ -8,11 +8,12 @@ This `dwl` build already includes:
 - [ipc](https://github.com/beginwithu/dwl-patch/blob/main/ipc/ipc.patch)
 - [swapandfocusdir](https://github.com/beginwithu/dwl-patch/blob/main/swapandfocusdir/swapandfocusdir.patch)
 - [vanitygaps](https://github.com/beginwithu/dwl-patch/blob/main/vanitygaps/vanitygaps.patch)
-- Native monitor resolution & refresh rate (`Hz`) configuration in `dwl/config.def.h`
+- monitor resolution and refresh rate (`Hz`) in `dwl/config.def.h`
+- `ohmydwl-share-picker` (GTK4 screen/window picker with live previews for `xdg-desktop-portal-wlr`)
 
-## Monitor Resolution & Refresh Rate (`Hz`)
+## Monitor resolution and Hz
 
-Edit `monrules[]` in `dwl/config.def.h`:
+Set `resx`, `resy`, and `rate` in `monrules[]` inside `dwl/config.def.h`:
 
 ```c
 static const MonitorRule monrules[] = {
@@ -22,28 +23,21 @@ static const MonitorRule monrules[] = {
 };
 ```
 
-- `resx = 0, resy = 0`: use the monitor's preferred resolution.
-- `rate = 0.0f`: use the highest available refresh rate for the chosen resolution (or preferred).
-- Setting `rate` matches fixed EDID modes within ±1.0 Hz (e.g., `144.0f` matches `143.98 Hz`), falls back to custom mode if supported, and safely falls back to the monitor's preferred mode on error.
+- `resx = 0, resy = 0`: monitor preferred resolution.
+- `rate = 0.0f`: highest refresh rate available for that resolution.
+- `rate` matches fixed modes within +/-1.0 Hz (e.g. `144.0f` matches `143.98 Hz`), tries a custom mode if none match, and falls back to preferred on failure.
 
-## Screen Sharing & File Picker Portals
-
-`make install` installs `ohmydwl-share-picker` (a native GTK4 screen/window picker with live thumbnail previews via `ext-image-copy-capture-v1`), `dwl/wlroots-portals.conf` to `/usr/local/share/xdg-desktop-portal/wlroots-portals.conf`, and `dwl/xdg-desktop-portal-wlr.conf` to `/etc/xdg/xdg-desktop-portal-wlr/config`. `autostart[]` in `dwl/config.def.h` automatically syncs `WAYLAND_DISPLAY`, `DISPLAY`, `XDG_CURRENT_DESKTOP`, and `XDG_SESSION_TYPE` to D-Bus/systemd and restarts the portals.
-
-Required packages for PipeWire screen sharing and GTK file dialogs:
-- `gtk4`, `xdg-desktop-portal`, `xdg-desktop-portal-wlr`, `xdg-desktop-portal-gtk`, `pipewire`, `wireplumber`, `slurp`, `grim`
-
-## Build & Install (Arch Linux)
-
-Run the installer script to install all Arch Linux dependencies (including `noctalia`), compile `dwl` + `ohmydwl-share-picker`, install the session & portal configs, and copy `noctalia/` to `~/.local/state/noctalia`:
+## Install (Arch Linux)
 
 ```sh
 ./install.sh
 ```
 
-Useful flags:
-- `./install.sh --deps-only` — install Arch Linux packages only.
-- `./install.sh --reset-config` — regenerate `dwl/config.h` from `dwl/config.def.h` and rebuild/install.
+Installs dependencies (including `noctalia`, PipeWire, and `xdg-desktop-portal-*`), builds `dwl` and `ohmydwl-share-picker`, installs the session and portal configs, and copies `noctalia/` to `~/.local/state/noctalia`.
+
+Flags:
+- `--deps-only`: install packages only.
+- `--reset-config`: recreate `dwl/config.h` from `dwl/config.def.h` before building.
 
 Manual build:
 
@@ -53,5 +47,3 @@ rm -f config.h
 make
 sudo make install
 ```
-
-Place `noctalia` in `~/.local/state/`.
