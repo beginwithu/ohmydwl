@@ -151,7 +151,6 @@ static const char *screenshots[] = { "noctalia", "msg", "screenshot-region", NUL
 static const char *wallpaper[] = { "noctalia", "msg", "panel-toggle", "wallpaper", NULL };
 static const char *emoji[] = { "noctalia", "msg", "panel-toggle", "launcher", "/emo", NULL };
 
-
 static const Key keys[] = {
 	/* modifier                  key                  function          argument */
     { MODKEY,                    XKB_KEY_space,       spawn,            {.v = menucmd} },
