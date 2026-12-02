@@ -149,6 +149,8 @@ static const char *clipboard[] = { "noctalia", "msg", "panel-toggle", "clipboard
 static const char *power[] = { "noctalia", "msg", "panel-toggle", "session", NULL }; 
 static const char *screenshots[] = { "noctalia", "msg", "screenshot-region", NULL };
 static const char *wallpaper[] = { "noctalia", "msg", "panel-toggle", "wallpaper", NULL };
+static const char *emoji[] = { "noctalia", "msg", "panel-toggle", "launcher", "/emo", NULL };
+
 
 static const Key keys[] = {
 	/* modifier                  key                  function          argument */
@@ -160,6 +162,7 @@ static const Key keys[] = {
 	{ MODKEY|WLR_MODIFIER_CTRL,  XKB_KEY_v,           spawn,            {.v = clipboard} },
 	{ MODKEY,                    XKB_KEY_Escape,      spawn,            {.v = power} }, 
 	{ MODKEY|WLR_MODIFIER_CTRL,  XKB_KEY_space,       spawn,            {.v = wallpaper} },
+	{ MODKEY|WLR_MODIFIER_CTRL,  XKB_KEY_e,           spawn,            {.v = emoji} },
 	{ 0,                         XKB_KEY_Print,       spawn,            {.v = screenshots} },
 
 	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_space,           togglebar,        {0} },
