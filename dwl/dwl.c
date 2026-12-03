@@ -456,7 +456,6 @@ static void tag(const Arg *arg);
 static MAYBE_UNUSED void tagmon(const Arg *arg);
 static void tile(Monitor *m);
 static void dwindle(Monitor *m);
-static void togglebar(const Arg *arg);
 static void togglefloating(const Arg *arg);
 static void togglefullscreen(const Arg *arg);
 static MAYBE_UNUSED void togglegaps(const Arg *arg);
@@ -4117,16 +4116,6 @@ tile(Monitor *m)
 		}
 		i++;
 	}
-}
-
-void
-togglebar(const Arg *arg)
-{
-	DwlIpcOutput *ipc_output;
-	if (!selmon)
-		return;
-	wl_list_for_each(ipc_output, &selmon->dwl_ipc_outputs, link)
-		zdwl_ipc_output_v2_send_toggle_visibility(ipc_output->resource);
 }
 
 void
