@@ -2967,8 +2967,15 @@ mapnotify(struct wl_listener *listener, void *data)
 		c->geom.y = c->geom.y < sgeom.y ? y : MAX(y, sgeom.y);
 	}
 
-	/* Insert this client into client lists. */
-	wl_list_insert(&clients, &c->link);
+	/* Insert new client beside the focused tiled window (Hyprland-style),
+	 * or at the end of the list so existing windows keep their position. */
+	{
+		Client *sel = focustop(selmon);
+		if (sel && !sel->isfloating)
+			wl_list_insert(&sel->link, &c->link);
+		else
+			wl_list_insert(clients.prev, &c->link);
+	}
 	wl_list_insert(&fstack, &c->flink);
 
 	c->foreign_toplevel_handle = wlr_ext_foreign_toplevel_handle_v1_create(
