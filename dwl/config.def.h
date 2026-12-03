@@ -133,6 +133,7 @@ static const enum libinput_config_tap_button_map button_map = LIBINPUT_CONFIG_TA
 	{ MODKEY|WLR_MODIFIER_SHIFT,                     KEY, tag,        {.ui = 1u << (TAG)} }, \
 	{ MODKEY|WLR_MODIFIER_CTRL|WLR_MODIFIER_SHIFT,   KEY, toggletag,  {.ui = 1u << (TAG)} }
 
+#define SHCMD(cmd) { .v = (const char*[]){ "/bin/sh", "-c", cmd, NULL } }
 #define RESIZEWIN(dx, dy) { .v = (const int[]){ (dx), (dy) } }
 
 /* commands */
