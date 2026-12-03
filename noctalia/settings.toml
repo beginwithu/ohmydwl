@@ -115,7 +115,7 @@ widget_order = [ "lockscreen-login-box@HDMI-A-1", "lockscreen-login-box@WL-1", "
         show_weather = true
 
 [shell]
-avatar_path = "/home/ez/Pictures/avatar.png"
+avatar_path = ""
 corner_radius_scale = 0.0
 font_family = "JetBrainsMono NF"
 polkit_agent = true

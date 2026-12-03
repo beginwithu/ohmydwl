@@ -7,3 +7,7 @@
 config.h
 *.orig
 *.rej
+/noctalia/notification_history.enc
+/noctalia/clipboard/
+/noctalia/recently_used.json
+/noctalia/usage_counts.json
