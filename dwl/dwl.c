@@ -3290,7 +3290,7 @@ resizewin(const Arg *arg)
 		int oh = (int)gappoh, ov = (int)gappov, ih = (int)gappih, iv = (int)gappiv;
 		int nw, nh, horizontal = 1;
 		Client *hsplit = NULL, *vsplit = NULL;
-		int hspan = 0, vspan = 0, hsign = 0, vsign = 0;
+		int hspan = 0, vspan = 0;
 
 		wl_list_for_each(c, &clients, link) {
 			if (!VISIBLEON(c, selmon) || c->isfloating || c->isfullscreen)
@@ -3315,27 +3315,17 @@ resizewin(const Arg *arg)
 			if (horizontal) {
 				int avail = MAX(1, nw - iv);
 				int w = MAX(1, (int)roundf((float)avail * r));
-				if (i == idx) {
+				if (i <= idx) {
 					hsplit = c;
 					hspan = avail;
-					hsign = 1;
-				} else if (i < idx) {
-					hsplit = c;
-					hspan = avail;
-					hsign = -1;
 				}
 				nw = MAX(1, nw - w - iv);
 			} else {
 				int avail = MAX(1, nh - ih);
 				int h = MAX(1, (int)roundf((float)avail * r));
-				if (i == idx) {
+				if (i <= idx) {
 					vsplit = c;
 					vspan = avail;
-					vsign = 1;
-				} else if (i < idx) {
-					vsplit = c;
-					vspan = avail;
-					vsign = -1;
 				}
 				nh = MAX(1, nh - h - ih);
 			}
@@ -3348,13 +3338,13 @@ resizewin(const Arg *arg)
 		if (dx != 0 && hsplit && hspan > 0) {
 			float r = (hsplit->split_ratio >= 0.1f && hsplit->split_ratio <= 0.9f)
 					? hsplit->split_ratio : 0.5f;
-			r += (float)(hsign * dx) / (float)hspan;
+			r += (float)dx / (float)hspan;
 			hsplit->split_ratio = MAX(0.1f, MIN(0.9f, r));
 		}
 		if (dy != 0 && vsplit && vspan > 0) {
 			float r = (vsplit->split_ratio >= 0.1f && vsplit->split_ratio <= 0.9f)
 					? vsplit->split_ratio : 0.5f;
-			r += (float)(vsign * dy) / (float)vspan;
+			r += (float)dy / (float)vspan;
 			vsplit->split_ratio = MAX(0.1f, MIN(0.9f, r));
 		}
 		arrange(selmon);
@@ -3375,16 +3365,17 @@ resizewin(const Arg *arg)
 
 		if (dx != 0 && selmon->nmaster > 0 && n > selmon->nmaster) {
 			int avail = MAX(1, selmon->w.width - 2 * (int)gappoh - (int)gappiv);
-			int sign = (idx < selmon->nmaster) ? 1 : -1;
-			float f = selmon->mfact + (float)(sign * dx) / (float)avail;
+			float f = selmon->mfact + (float)dx / (float)avail;
 			selmon->mfact = MAX(0.1f, MIN(0.9f, f));
 		}
 		if (dy != 0) {
 			int col_n = (idx < selmon->nmaster) ? MIN(n, selmon->nmaster) : (n - selmon->nmaster);
+			int col_pos = (idx < selmon->nmaster) ? idx : (idx - selmon->nmaster);
 			if (col_n > 1) {
 				int avail = MAX(1, selmon->w.height - 2 * (int)gappov - (int)gappih * (col_n - 1));
+				int sign = (col_pos == col_n - 1) ? -1 : 1;
 				float cf = sel->cfact > 0.0f ? sel->cfact : 1.0f;
-				cf += ((float)dy / (float)avail) * (float)col_n;
+				cf += ((float)(sign * dy) / (float)avail) * (float)col_n;
 				sel->cfact = MAX(0.25f, MIN(4.0f, cf));
 			}
 		}
