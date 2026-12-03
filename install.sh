@@ -32,6 +32,7 @@ pkgs=(
 	libxcb xcb-util-wm xorg-xwayland
 	gtk4 pipewire wireplumber
 	xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk
+	gnome-keyring libsecret
 	bubblewrap slurp grim wl-clipboard dbus
 	noctalia ttf-jetbrains-mono-nerd 
 )
