@@ -12,7 +12,6 @@ struct input_method_relay {
 	struct text_input *active_text_input;
 
 	struct wl_list popups; /* input_method_popup.link */
-	struct wlr_scene_tree *popup_tree;
 
 	struct wl_listener new_text_input;
 	struct wl_listener new_input_method;
@@ -612,7 +611,6 @@ input_method_relay_create(void)
 	wl_list_init(&relay->text_inputs);
 	wl_list_init(&relay->popups);
 	wl_list_init(&relay->keyboard_grab_destroy.link);
-	relay->popup_tree = layers[LyrIMPopup];
 
 	relay->new_text_input.notify = handle_new_text_input;
 	wl_signal_add(&text_input_manager->events.new_text_input, &relay->new_text_input);

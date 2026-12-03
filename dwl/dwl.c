@@ -87,18 +87,12 @@
 #define TAGMASK                 ((1u << TAGCOUNT) - 1)
 #define LISTEN(E, L, H)         wl_signal_add((E), ((L)->notify = (H), (L)))
 #define LISTEN_STATIC(E, H)     do { struct wl_listener *_l = ecalloc(1, sizeof(*_l)); _l->notify = (H); wl_signal_add((E), _l); } while (0)
-#if defined(__GNUC__) || defined(__clang__)
-#define MAYBE_UNUSED            __attribute__((unused))
-#else
-#define MAYBE_UNUSED
-#endif
 
 /* enums */
 enum { CurNormal, CurPressed, CurMove, CurResize }; /* cursor */
 enum { XDGShell, LayerShell, X11 }; /* client types */
 enum { LyrBg, LyrBottom, LyrTile, LyrFloat, LyrTop, LyrFS, LyrUnmanaged, LyrOverlay,
 	LyrIMPopup, LyrBlock, NUM_LAYERS }; /* scene layers */
-enum { AxisUp, AxisRight, AxisDown, AxisLeft };
 
 typedef union {
 	int i;
@@ -106,13 +100,6 @@ typedef union {
 	float f;
 	const void *v;
 } Arg;
-
-typedef struct {
-	unsigned int mod;
-	unsigned int dir;
-	void (*func)(const Arg *);
-	const Arg arg;
-} Axis;
 
 typedef struct {
 	unsigned int mod;
@@ -175,6 +162,8 @@ typedef struct {
 	uint32_t capture_refs;
 	uint32_t tags;
 	unsigned int bw;
+	float split_ratio; /* dwindle split ratio (0 defaults to 0.5) */
+	float cfact; /* tile vertical weight (0 defaults to 1.0) */
 	uint8_t isfloating, isurgent, isfullscreen;
 } Client;
 
@@ -264,10 +253,6 @@ struct Monitor {
 	struct wlr_box w; /* window area, layout-relative */
 	struct wl_list layers[4]; /* LayerSurface.link */
 	const Layout *lt[2];
-	int gappih;           /* horizontal gap between windows */
-	int gappiv;           /* vertical gap between windows */
-	int gappoh;           /* horizontal outer gaps */
-	int gappov;           /* vertical outer gaps */
 	unsigned int seltags;
 	unsigned int sellt;
 	uint32_t tagset[2];
@@ -364,7 +349,6 @@ static void createpopup(struct wl_listener *listener, void *data);
 static void cursorconstrain(struct wlr_pointer_constraint_v1 *constraint);
 static void cursorframe(struct wl_listener *listener, void *data);
 static void cursorwarptohint(void);
-static MAYBE_UNUSED void defaultgaps(const Arg *arg);
 static void destroydecoration(struct wl_listener *listener, void *data);
 static void destroydragicon(struct wl_listener *listener, void *data);
 static void destroyidleinhibitor(struct wl_listener *listener, void *data);
@@ -376,7 +360,6 @@ static void destroypointerconstraint(struct wl_listener *listener, void *data);
 static void destroypopup(struct wl_listener *listener, void *data);
 static void destroysessionlock(struct wl_listener *listener, void *data);
 static void destroykeyboardgroup(struct wl_listener *listener, void *data);
-static Monitor *dirtomon(enum wlr_direction dir);
 static void dwl_ipc_manager_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id);
 static void dwl_ipc_manager_destroy(struct wl_resource *resource);
 static void dwl_ipc_manager_get_output(struct wl_client *client, struct wl_resource *resource, uint32_t id, struct wl_resource *output);
@@ -390,22 +373,12 @@ static void dwl_ipc_output_set_tags(struct wl_client *client, struct wl_resource
 static void dwl_ipc_output_release(struct wl_client *client, struct wl_resource *resource);
 static const MonitorRule *findmonrule(struct wlr_output *wlr_output);
 static void focusclient(Client *c, LayerSurface *l, int lift);
-static MAYBE_UNUSED void focusmon(const Arg *arg);
-static MAYBE_UNUSED void focusstack(const Arg *arg);
 static void focusdir(const Arg *arg);
 static void swapdir(const Arg *arg);
 static Client *focustop(Monitor *m);
 static void fullscreennotify(struct wl_listener *listener, void *data);
 static void gpureset(struct wl_listener *listener, void *data);
 static void handlesig(int signo);
-static MAYBE_UNUSED void incnmaster(const Arg *arg);
-static MAYBE_UNUSED void incgaps(const Arg *arg);
-static MAYBE_UNUSED void incigaps(const Arg *arg);
-static MAYBE_UNUSED void incihgaps(const Arg *arg);
-static MAYBE_UNUSED void incivgaps(const Arg *arg);
-static MAYBE_UNUSED void incogaps(const Arg *arg);
-static MAYBE_UNUSED void incohgaps(const Arg *arg);
-static MAYBE_UNUSED void incovgaps(const Arg *arg);
 static void inputdevice(struct wl_listener *listener, void *data);
 static const Key *keybinding(uint32_t mods, xkb_keysym_t sym);
 static void keypress(struct wl_listener *listener, void *data);
@@ -435,14 +408,13 @@ static void requestdecorationmode(struct wl_listener *listener, void *data);
 static void requeststartdrag(struct wl_listener *listener, void *data);
 static void requestmonstate(struct wl_listener *listener, void *data);
 static void resize(Client *c, struct wlr_box geo, int interact);
+static void resizewin(const Arg *arg);
 static void run(char *startup_cmd);
 static void setcursor(struct wl_listener *listener, void *data);
 static void setcursorshape(struct wl_listener *listener, void *data);
 static void setfloating(Client *c, int floating);
 static void setfullscreen(Client *c, int fullscreen);
-static void setgaps(int oh, int ov, int ih, int iv);
 static void setlayout(const Arg *arg);
-static MAYBE_UNUSED void setmfact(const Arg *arg);
 static void setmon(Client *c, Monitor *m, uint32_t newtags);
 static void setmonoff(struct wlr_output *wlr_output, int off);
 static void setpsel(struct wl_listener *listener, void *data);
@@ -453,12 +425,10 @@ static struct wlr_scene_node *snapshot(struct wlr_scene_node *node,
 static void spawn(const Arg *arg);
 static void startdrag(struct wl_listener *listener, void *data);
 static void tag(const Arg *arg);
-static MAYBE_UNUSED void tagmon(const Arg *arg);
 static void tile(Monitor *m);
 static void dwindle(Monitor *m);
 static void togglefloating(const Arg *arg);
 static void togglefullscreen(const Arg *arg);
-static MAYBE_UNUSED void togglegaps(const Arg *arg);
 static void toggletag(const Arg *arg);
 static void toggleview(const Arg *arg);
 static void transactionapply(void);
@@ -478,7 +448,6 @@ static void virtualpointer(struct wl_listener *listener, void *data);
 static Monitor *xytomon(double x, double y);
 static void xytonode(double x, double y, struct wlr_surface **psurface,
 		Client **pc, LayerSurface **pl, double *nx, double *ny);
-static MAYBE_UNUSED void zoom(const Arg *arg);
 
 /* variables */
 static pid_t child_pid = -1;
@@ -536,7 +505,6 @@ static struct wlr_output_layout *output_layout;
 static struct wlr_box sgeom;
 static struct wl_list mons;
 static Monitor *selmon;
-static int enablegaps = 1;   /* enables gaps, used by togglegaps */
 static struct wl_event_source *status_idle; /* pending coalesced printstatus() */
 static size_t ipc_output_count;
 static int cursor_is_default;
@@ -923,27 +891,8 @@ axisnotify(struct wl_listener *listener, void *data)
 	/* This event is forwarded by the cursor when a pointer emits an axis event,
 	 * for example when you move the scroll wheel. */
 	struct wlr_pointer_axis_event *event = data;
-	const Axis *a;
-	unsigned int adir;
-	struct wlr_keyboard *keyboard;
-	uint32_t mods;
 
 	wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
-
-	if (!locked) {
-		if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL)
-			adir = event->delta > 0 ? AxisDown : AxisUp;
-		else
-			adir = event->delta > 0 ? AxisRight : AxisLeft;
-		keyboard = wlr_seat_get_keyboard(seat);
-		mods = keyboard ? wlr_keyboard_get_modifiers(keyboard) : 0;
-		for (a = axes; a < END(axes); a++) {
-			if (CLEANMASK(mods) == CLEANMASK(a->mod) && adir == a->dir && a->func) {
-				a->func(&a->arg);
-				return;
-			}
-		}
-	}
 
 	/* Notify the client with pointer focus of the axis event. */
 	wlr_seat_pointer_notify_axis(seat,
@@ -1667,11 +1616,6 @@ createmon(struct wl_listener *listener, void *data)
 	for (i = 0; i < LENGTH(m->layers); i++)
 		wl_list_init(&m->layers[i]);
 
-	m->gappih = gappih;
-	m->gappiv = gappiv;
-	m->gappoh = gappoh;
-	m->gappov = gappov;
-
 	wlr_output_state_init(&state);
 	/* Initialize monitor state using configured rules */
 	m->tagset[0] = m->tagset[1] = 1;
@@ -1885,12 +1829,6 @@ cursorwarptohint(void)
 }
 
 void
-defaultgaps(const Arg *arg)
-{
-	setgaps(gappoh, gappov, gappih, gappiv);
-}
-
-void
 destroydecoration(struct wl_listener *listener, void *data)
 {
 	Client *c = wl_container_of(listener, c, destroy_decoration);
@@ -2053,23 +1991,6 @@ destroykeyboardgroup(struct wl_listener *listener, void *data)
 	wl_list_remove(&group->destroy.link);
 	wlr_keyboard_group_destroy(group->wlr_group);
 	free(group);
-}
-
-Monitor *
-dirtomon(enum wlr_direction dir)
-{
-	struct wlr_output *next;
-	if (!wlr_output_layout_get(output_layout, selmon->wlr_output))
-		return selmon;
-	if ((next = wlr_output_layout_adjacent_output(output_layout,
-			dir, selmon->wlr_output, selmon->m.x, selmon->m.y)))
-		return next->data;
-	if ((next = wlr_output_layout_farthest_output(output_layout,
-			dir ^ (WLR_DIRECTION_LEFT | WLR_DIRECTION_RIGHT |
-					WLR_DIRECTION_UP | WLR_DIRECTION_DOWN),
-			selmon->wlr_output, selmon->m.x, selmon->m.y)))
-		return next->data;
-	return selmon;
 }
 
 void
@@ -2441,44 +2362,6 @@ focusclient(Client *c, LayerSurface *l, int lift)
 		focused_client = c;
 }
 
-void
-focusmon(const Arg *arg)
-{
-	int i = 0, nmons = wl_list_length(&mons);
-	if (nmons) {
-		do /* don't switch to disabled mons */
-			selmon = dirtomon(arg->i);
-		while (!selmon->wlr_output->enabled && i++ < nmons);
-	}
-	focusclient(focustop(selmon), NULL, 1);
-}
-
-void
-focusstack(const Arg *arg)
-{
-	/* Focus the next or previous client (in tiling order) on selmon */
-	Client *c, *sel = focustop(selmon);
-	if (!sel || (sel->isfullscreen && !client_has_children(sel)))
-		return;
-	if (arg->i > 0) {
-		wl_list_for_each(c, &sel->link, link) {
-			if (&c->link == &clients)
-				continue; /* wrap past the sentinel node */
-			if (VISIBLEON(c, selmon))
-				break; /* found it */
-		}
-	} else {
-		wl_list_for_each_reverse(c, &sel->link, link) {
-			if (&c->link == &clients)
-				continue; /* wrap past the sentinel node */
-			if (VISIBLEON(c, selmon))
-				break; /* found it */
-		}
-	}
-	/* If only one client is visible on selmon, then c == sel */
-	focusclient(c, NULL, 1);
-}
-
 enum { DirLeft, DirRight, DirUp, DirDown, DirNone };
 
 static unsigned int
@@ -2636,106 +2519,6 @@ handlesig(int signo)
 	}
 
 	errno = saved_errno;
-}
-
-void
-incnmaster(const Arg *arg)
-{
-	if (!arg || !selmon)
-		return;
-	selmon->nmaster = MAX(selmon->nmaster + arg->i, 0);
-	arrange(selmon);
-}
-
-void
-incgaps(const Arg *arg)
-{
-	if (!selmon)
-		return;
-	setgaps(
-		selmon->gappoh + arg->i,
-		selmon->gappov + arg->i,
-		selmon->gappih + arg->i,
-		selmon->gappiv + arg->i
-	);
-}
-
-void
-incigaps(const Arg *arg)
-{
-	if (!selmon)
-		return;
-	setgaps(
-		selmon->gappoh,
-		selmon->gappov,
-		selmon->gappih + arg->i,
-		selmon->gappiv + arg->i
-	);
-}
-
-void
-incihgaps(const Arg *arg)
-{
-	if (!selmon)
-		return;
-	setgaps(
-		selmon->gappoh,
-		selmon->gappov,
-		selmon->gappih + arg->i,
-		selmon->gappiv
-	);
-}
-
-void
-incivgaps(const Arg *arg)
-{
-	if (!selmon)
-		return;
-	setgaps(
-		selmon->gappoh,
-		selmon->gappov,
-		selmon->gappih,
-		selmon->gappiv + arg->i
-	);
-}
-
-void
-incogaps(const Arg *arg)
-{
-	if (!selmon)
-		return;
-	setgaps(
-		selmon->gappoh + arg->i,
-		selmon->gappov + arg->i,
-		selmon->gappih,
-		selmon->gappiv
-	);
-}
-
-void
-incohgaps(const Arg *arg)
-{
-	if (!selmon)
-		return;
-	setgaps(
-		selmon->gappoh + arg->i,
-		selmon->gappov,
-		selmon->gappih,
-		selmon->gappiv
-	);
-}
-
-void
-incovgaps(const Arg *arg)
-{
-	if (!selmon)
-		return;
-	setgaps(
-		selmon->gappoh,
-		selmon->gappov + arg->i,
-		selmon->gappih,
-		selmon->gappiv
-	);
 }
 
 void
@@ -3028,8 +2811,6 @@ monocle(Monitor *m)
 {
 	Client *c;
 	int n = 0;
-	int oh = enablegaps ? m->gappoh : 0;
-	int ov = enablegaps ? m->gappov : 0;
 
 	wl_list_for_each(c, &clients, link) {
 		if (!VISIBLEON(c, m) || c->isfloating || c->isfullscreen)
@@ -3039,10 +2820,10 @@ monocle(Monitor *m)
 			resize(c, m->w, 0);
 		else
 			resize(c, (struct wlr_box){
-				.x = m->w.x + oh,
-				.y = m->w.y + ov,
-				.width = MAX(1, m->w.width - 2 * oh),
-				.height = MAX(1, m->w.height - 2 * ov),
+				.x = m->w.x + (int)gappoh,
+				.y = m->w.y + (int)gappov,
+				.width = MAX(1, m->w.width - 2 * (int)gappoh),
+				.height = MAX(1, m->w.height - 2 * (int)gappov),
 			}, 0);
 	}
 	if (n)
@@ -3477,6 +3258,141 @@ resize(Client *c, struct wlr_box geo, int interact)
 }
 
 void
+resizewin(const Arg *arg)
+{
+	const int *delta;
+	Client *sel, *c;
+	int dx, dy;
+
+	if (!arg || !arg->v || !selmon)
+		return;
+	sel = focustop(selmon);
+	if (!sel || sel->isfullscreen)
+		return;
+
+	delta = arg->v;
+	dx = delta[0];
+	dy = delta[1];
+	if (dx == 0 && dy == 0)
+		return;
+
+	/* Floating windows and floating layout resize directly in pixels */
+	if (sel->isfloating || !selmon->lt[selmon->sellt]->arrange) {
+		struct wlr_box geo = sel->geom;
+		geo.width = MAX(1 + 2 * (int)sel->bw, geo.width + dx);
+		geo.height = MAX(1 + 2 * (int)sel->bw, geo.height + dy);
+		resize(sel, geo, 1);
+		return;
+	}
+
+	if (selmon->lt[selmon->sellt]->arrange == dwindle) {
+		int n = 0, idx = -1, i = 0;
+		int oh = (int)gappoh, ov = (int)gappov, ih = (int)gappih, iv = (int)gappiv;
+		int nw, nh, horizontal = 1;
+		Client *hsplit = NULL, *vsplit = NULL;
+		int hspan = 0, vspan = 0, hsign = 0, vsign = 0;
+
+		wl_list_for_each(c, &clients, link) {
+			if (!VISIBLEON(c, selmon) || c->isfloating || c->isfullscreen)
+				continue;
+			if (c == sel)
+				idx = n;
+			n++;
+		}
+		if (idx < 0 || n <= 1)
+			return;
+
+		nw = MAX(1, selmon->w.width - 2 * oh);
+		nh = MAX(1, selmon->w.height - 2 * ov);
+
+		wl_list_for_each(c, &clients, link) {
+			float r;
+			if (!VISIBLEON(c, selmon) || c->isfloating || c->isfullscreen)
+				continue;
+			if (i == n - 1)
+				break;
+			r = (c->split_ratio >= 0.1f && c->split_ratio <= 0.9f) ? c->split_ratio : 0.5f;
+			if (horizontal) {
+				int avail = MAX(1, nw - iv);
+				int w = MAX(1, (int)roundf((float)avail * r));
+				if (i == idx) {
+					hsplit = c;
+					hspan = avail;
+					hsign = 1;
+				} else if (i < idx) {
+					hsplit = c;
+					hspan = avail;
+					hsign = -1;
+				}
+				nw = MAX(1, nw - w - iv);
+			} else {
+				int avail = MAX(1, nh - ih);
+				int h = MAX(1, (int)roundf((float)avail * r));
+				if (i == idx) {
+					vsplit = c;
+					vspan = avail;
+					vsign = 1;
+				} else if (i < idx) {
+					vsplit = c;
+					vspan = avail;
+					vsign = -1;
+				}
+				nh = MAX(1, nh - h - ih);
+			}
+			if (i == idx)
+				break;
+			horizontal = !horizontal;
+			i++;
+		}
+
+		if (dx != 0 && hsplit && hspan > 0) {
+			float r = (hsplit->split_ratio >= 0.1f && hsplit->split_ratio <= 0.9f)
+					? hsplit->split_ratio : 0.5f;
+			r += (float)(hsign * dx) / (float)hspan;
+			hsplit->split_ratio = MAX(0.1f, MIN(0.9f, r));
+		}
+		if (dy != 0 && vsplit && vspan > 0) {
+			float r = (vsplit->split_ratio >= 0.1f && vsplit->split_ratio <= 0.9f)
+					? vsplit->split_ratio : 0.5f;
+			r += (float)(vsign * dy) / (float)vspan;
+			vsplit->split_ratio = MAX(0.1f, MIN(0.9f, r));
+		}
+		arrange(selmon);
+		return;
+	}
+
+	if (selmon->lt[selmon->sellt]->arrange == tile) {
+		int n = 0, idx = -1;
+		wl_list_for_each(c, &clients, link) {
+			if (!VISIBLEON(c, selmon) || c->isfloating || c->isfullscreen)
+				continue;
+			if (c == sel)
+				idx = n;
+			n++;
+		}
+		if (idx < 0 || n <= 1)
+			return;
+
+		if (dx != 0 && selmon->nmaster > 0 && n > selmon->nmaster) {
+			int avail = MAX(1, selmon->w.width - 2 * (int)gappoh - (int)gappiv);
+			int sign = (idx < selmon->nmaster) ? 1 : -1;
+			float f = selmon->mfact + (float)(sign * dx) / (float)avail;
+			selmon->mfact = MAX(0.1f, MIN(0.9f, f));
+		}
+		if (dy != 0) {
+			int col_n = (idx < selmon->nmaster) ? MIN(n, selmon->nmaster) : (n - selmon->nmaster);
+			if (col_n > 1) {
+				int avail = MAX(1, selmon->w.height - 2 * (int)gappov - (int)gappih * (col_n - 1));
+				float cf = sel->cfact > 0.0f ? sel->cfact : 1.0f;
+				cf += ((float)dy / (float)avail) * (float)col_n;
+				sel->cfact = MAX(0.25f, MIN(4.0f, cf));
+			}
+		}
+		arrange(selmon);
+	}
+}
+
+void
 run(char *startup_cmd)
 {
 	/* Add a Unix socket to the Wayland display. */
@@ -3602,18 +3518,6 @@ setfullscreen(Client *c, int fullscreen)
 }
 
 void
-setgaps(int oh, int ov, int ih, int iv)
-{
-	if (!selmon)
-		return;
-	selmon->gappoh = MAX(oh, 0);
-	selmon->gappov = MAX(ov, 0);
-	selmon->gappih = MAX(ih, 0);
-	selmon->gappiv = MAX(iv, 0);
-	arrange(selmon);
-}
-
-void
 setlayout(const Arg *arg)
 {
 	if (!selmon)
@@ -3633,21 +3537,6 @@ setlayout(const Arg *arg)
 	snprintf(selmon->ltsymbol, sizeof(selmon->ltsymbol), "%s", selmon->lt[selmon->sellt]->symbol);
 	arrange(selmon);
 	printstatus();
-}
-
-/* arg > 1.0 will set mfact absolutely */
-void
-setmfact(const Arg *arg)
-{
-	float f;
-
-	if (!arg || !selmon || !selmon->lt[selmon->sellt]->arrange)
-		return;
-	f = arg->f < 1.0f ? arg->f + selmon->mfact : arg->f - 1.0f;
-	if (f < 0.1 || f > 0.9)
-		return;
-	selmon->mfact = f;
-	arrange(selmon);
 }
 
 void
@@ -4059,34 +3948,28 @@ tag(const Arg *arg)
 }
 
 void
-tagmon(const Arg *arg)
-{
-	Client *sel = focustop(selmon);
-	if (sel)
-		setmon(sel, dirtomon(arg->i), 0);
-}
-
-void
 tile(Monitor *m)
 {
 	int i, n = 0, mw, my, ty, h, r;
-	int oe = enablegaps, ie = enablegaps;
-	int oh, ov, ih, iv;
+	int oh = (int)gappoh, ov = (int)gappov, ih = (int)gappih, iv = (int)gappiv;
+	float mfacts = 0.0f, sfacts = 0.0f;
 	Client *c;
 
-	wl_list_for_each(c, &clients, link)
-		if (VISIBLEON(c, m) && !c->isfloating && !c->isfullscreen)
+	wl_list_for_each(c, &clients, link) {
+		if (VISIBLEON(c, m) && !c->isfloating && !c->isfullscreen) {
+			float cf = c->cfact > 0.0f ? c->cfact : 1.0f;
+			if (n < m->nmaster)
+				mfacts += cf;
+			else
+				sfacts += cf;
 			n++;
+		}
+	}
 	if (n == 0)
 		return;
 
 	if (smartgaps && n == 1)
-		oe = 0; /* outer gaps disabled */
-
-	oh = m->gappoh * oe;
-	ov = m->gappov * oe;
-	ih = m->gappih * ie;
-	iv = m->gappiv * ie;
+		oh = ov = 0; /* outer gaps disabled */
 
 	if (n > m->nmaster)
 		mw = m->nmaster ? (int)roundf((float)(m->w.width - 2 * oh - iv) * m->mfact) : 0;
@@ -4096,11 +3979,17 @@ tile(Monitor *m)
 	i = 0;
 	my = ty = ov;
 	wl_list_for_each(c, &clients, link) {
+		float cf;
 		if (!VISIBLEON(c, m) || c->isfloating || c->isfullscreen)
 			continue;
+		cf = c->cfact > 0.0f ? c->cfact : 1.0f;
 		if (i < m->nmaster) {
 			r = MIN(n, m->nmaster) - i;
-			h = MAX(1, (m->w.height - my - ov - ih * (r - 1)) / r);
+			if (r == 1 || mfacts <= 0.0f)
+				h = MAX(1, m->w.height - my - ov);
+			else
+				h = MAX(1, (int)roundf((float)(m->w.height - my - ov - ih * (r - 1)) * (cf / mfacts)));
+			mfacts -= cf;
 			resize(c, (struct wlr_box){
 				.x = m->w.x + oh,
 				.y = m->w.y + my,
@@ -4112,7 +4001,11 @@ tile(Monitor *m)
 			int sx = m->nmaster ? m->w.x + oh + mw + iv : m->w.x + oh;
 			int sw = m->nmaster ? m->w.width - 2 * oh - mw - iv : m->w.width - 2 * oh;
 			r = n - i;
-			h = MAX(1, (m->w.height - ty - ov - ih * (r - 1)) / r);
+			if (r == 1 || sfacts <= 0.0f)
+				h = MAX(1, m->w.height - ty - ov);
+			else
+				h = MAX(1, (int)roundf((float)(m->w.height - ty - ov - ih * (r - 1)) * (cf / sfacts)));
+			sfacts -= cf;
 			resize(c, (struct wlr_box){
 				.x = sx,
 				.y = m->w.y + ty,
@@ -4140,16 +4033,6 @@ togglefullscreen(const Arg *arg)
 	Client *sel = focustop(selmon);
 	if (sel)
 		setfullscreen(sel, !sel->isfullscreen);
-}
-
-void
-togglegaps(const Arg *arg)
-{
-	Monitor *m;
-
-	enablegaps = !enablegaps;
-	wl_list_for_each(m, &mons, link)
-		arrange(m);
 }
 
 void
@@ -4288,7 +4171,7 @@ dwindle(Monitor *m)
 	int i, n = 0;
 	int nx, ny, nw, nh;
 	int horizontal;
-	int oe = enablegaps, ie = enablegaps;
+	int oh = (int)gappoh, ov = (int)gappov, ih = (int)gappih, iv = (int)gappiv;
 	Client *c;
 
 	/* count clients */
@@ -4300,34 +4183,36 @@ dwindle(Monitor *m)
 		return;
 
 	if (smartgaps && n == 1)
-		oe = 0; /* outer gaps disabled */
+		oh = ov = 0; /* outer gaps disabled */
 
-	nx = m->w.x + m->gappoh * oe;
-	ny = m->w.y + m->gappov * oe;
-	nw = MAX(1, m->w.width - 2 * m->gappoh * oe);
-	nh = MAX(1, m->w.height - 2 * m->gappov * oe);
+	nx = m->w.x + oh;
+	ny = m->w.y + ov;
+	nw = MAX(1, m->w.width - 2 * oh);
+	nh = MAX(1, m->w.height - 2 * ov);
 
 	horizontal = 1; /* toggle split direction */
 	i = 0;
 
 	wl_list_for_each(c, &clients, link) {
+		float ratio;
 		if (!VISIBLEON(c, m) || c->isfloating || c->isfullscreen)
 			continue;
 
+		ratio = (c->split_ratio >= 0.1f && c->split_ratio <= 0.9f) ? c->split_ratio : 0.5f;
 		if (i == n - 1) {
 			resize(c, (struct wlr_box){nx, ny, MAX(1, nw), MAX(1, nh)}, 0);
 		} else if (horizontal) {
-			int w = MAX(1, (nw - m->gappiv * ie) / 2);
+			int w = MAX(1, (int)roundf((float)(nw - iv) * ratio));
 
 			resize(c, (struct wlr_box){nx, ny, w, MAX(1, nh)}, 0);
-			nx += w + m->gappiv * ie;
-			nw = MAX(1, nw - w - m->gappiv * ie);
+			nx += w + iv;
+			nw = MAX(1, nw - w - iv);
 		} else {
-			int h = MAX(1, (nh - m->gappih * ie) / 2);
+			int h = MAX(1, (int)roundf((float)(nh - ih) * ratio));
 
 			resize(c, (struct wlr_box){nx, ny, MAX(1, nw), h}, 0);
-			ny += h + m->gappih * ie;
-			nh = MAX(1, nh - h - m->gappih * ie);
+			ny += h + ih;
+			nh = MAX(1, nh - h - ih);
 		}
 		horizontal = !horizontal;
 		i++;
@@ -4591,39 +4476,6 @@ xytonode(double x, double y, struct wlr_surface **psurface,
 	if (psurface) *psurface = surface;
 	if (pc) *pc = c;
 	toplevel_from_wlr_surface(surface, pc, pl);
-}
-
-void
-zoom(const Arg *arg)
-{
-	Client *c, *sel = focustop(selmon);
-
-	if (!sel || !selmon || !selmon->lt[selmon->sellt]->arrange || sel->isfloating)
-		return;
-
-	/* Search for the first tiled window that is not sel, marking sel as
-	 * NULL if we pass it along the way */
-	wl_list_for_each(c, &clients, link) {
-		if (VISIBLEON(c, selmon) && !c->isfloating) {
-			if (c != sel)
-				break;
-			sel = NULL;
-		}
-	}
-
-	/* Return if no other tiled window was found */
-	if (&c->link == &clients)
-		return;
-
-	/* If we passed sel, move c to the front; otherwise, move sel to the
-	 * front */
-	if (!sel)
-		sel = c;
-	wl_list_remove(&sel->link);
-	wl_list_insert(&clients, &sel->link);
-
-	focusclient(sel, NULL, 1);
-	arrange(selmon);
 }
 
 #ifdef XWAYLAND
