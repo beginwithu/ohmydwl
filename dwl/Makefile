@@ -115,9 +115,9 @@ install: dwl ohmydwl-share-picker
 	mkdir -p $(DESTDIR)$(MANDIR)/man1
 	cp -f dwl.1 $(DESTDIR)$(MANDIR)/man1
 	chmod 644 $(DESTDIR)$(MANDIR)/man1/dwl.1
-	mkdir -p $(DESTDIR)$(DATADIR)/wayland-sessions
-	cp -f dwl.desktop $(DESTDIR)$(DATADIR)/wayland-sessions/dwl.desktop
-	chmod 644 $(DESTDIR)$(DATADIR)/wayland-sessions/dwl.desktop
+	mkdir -p $(DESTDIR)/usr/share/wayland-sessions
+	cp -f dwl.desktop $(DESTDIR)/usr/share/wayland-sessions/dwl.desktop
+	chmod 644 $(DESTDIR)/usr/share/wayland-sessions/dwl.desktop
 	mkdir -p $(DESTDIR)$(DATADIR)/xdg-desktop-portal
 	cp -f wlroots-portals.conf $(DESTDIR)$(DATADIR)/xdg-desktop-portal/wlroots-portals.conf
 	chmod 644 $(DESTDIR)$(DATADIR)/xdg-desktop-portal/wlroots-portals.conf
@@ -128,6 +128,6 @@ uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/dwl $(DESTDIR)$(PREFIX)/bin/ohmydwl \
 		$(DESTDIR)$(PREFIX)/bin/ohmydwl-share-picker \
 		$(DESTDIR)$(MANDIR)/man1/dwl.1 \
-		$(DESTDIR)$(DATADIR)/wayland-sessions/dwl.desktop \
+		$(DESTDIR)/usr/share/wayland-sessions/dwl.desktop \
 		$(DESTDIR)$(DATADIR)/xdg-desktop-portal/wlroots-portals.conf \
 		$(DESTDIR)/etc/xdg/xdg-desktop-portal-wlr/config
