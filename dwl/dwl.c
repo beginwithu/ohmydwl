@@ -3369,14 +3369,42 @@ resizewin(const Arg *arg)
 			selmon->mfact = MAX(0.1f, MIN(0.9f, f));
 		}
 		if (dy != 0) {
-			int col_n = (idx < selmon->nmaster) ? MIN(n, selmon->nmaster) : (n - selmon->nmaster);
-			int col_pos = (idx < selmon->nmaster) ? idx : (idx - selmon->nmaster);
+			int in_master = idx < selmon->nmaster;
+			int col_start = in_master ? 0 : selmon->nmaster;
+			int col_end = in_master ? MIN(n, selmon->nmaster) : n;
+			int col_n = col_end - col_start;
+			int col_pos = idx - col_start;
 			if (col_n > 1) {
 				int avail = MAX(1, selmon->w.height - 2 * (int)gappov - (int)gappih * (col_n - 1));
-				int sign = (col_pos == col_n - 1) ? -1 : 1;
-				float cf = sel->cfact > 0.0f ? sel->cfact : 1.0f;
-				cf += ((float)(sign * dy) / (float)avail) * (float)col_n;
-				sel->cfact = MAX(0.25f, MIN(4.0f, cf));
+				Client *prev = NULL, *next = NULL, *top, *bot;
+				float total_cf = 0.0f;
+				int i = 0;
+
+				wl_list_for_each(c, &clients, link) {
+					if (!VISIBLEON(c, selmon) || c->isfloating || c->isfullscreen)
+						continue;
+					if (i >= col_start && i < col_end) {
+						total_cf += c->cfact > 0.0f ? c->cfact : 1.0f;
+						if (i == idx - 1)
+							prev = c;
+						else if (i == idx + 1)
+							next = c;
+					}
+					i++;
+				}
+
+				/* Move the divider above sel (so Up grows sel, Down shrinks sel),
+				 * or below sel when sel is the topmost window in the column. */
+				top = (col_pos > 0) ? prev : sel;
+				bot = (col_pos > 0) ? sel : next;
+				if (top && bot) {
+					float tcf = top->cfact > 0.0f ? top->cfact : 1.0f;
+					float bcf = bot->cfact > 0.0f ? bot->cfact : 1.0f;
+					float step = ((float)dy / (float)avail) * total_cf;
+					float new_tcf = MAX(0.2f, MIN(tcf + bcf - 0.2f, tcf + step));
+					top->cfact = new_tcf;
+					bot->cfact = (tcf + bcf) - new_tcf;
+				}
 			}
 		}
 		arrange(selmon);
