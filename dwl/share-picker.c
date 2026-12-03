@@ -22,9 +22,10 @@
 #include "ext-image-capture-source-v1-client-protocol.h"
 #include "ext-image-copy-capture-v1-client-protocol.h"
 
-#define MAX_THUMB_W 440
-#define MAX_THUMB_H 248
+#define MAX_THUMB_W 320
+#define MAX_THUMB_H 180
 #define CAPTURE_TIMEOUT_MS 450
+#define TOTAL_CAPTURE_BUDGET_MS 1500
 
 typedef enum {
 	ITEM_MONITOR,
@@ -588,13 +589,91 @@ downscale_to_rgba(const uint8_t *src, uint32_t sw, uint32_t sh, uint32_t stride,
 	return dst;
 }
 
+typedef struct {
+	struct wl_shm_pool *pool;
+	void *mapped;
+	size_t cap;
+	int fd;
+} ShmScratch;
+
+static bool
+shm_scratch_ensure(ShmScratch *s, struct wl_shm *shm, size_t need)
+{
+	int fd;
+	void *mapped;
+	struct wl_shm_pool *pool;
+
+	if (need == 0 || need > (size_t)INT32_MAX)
+		return false;
+	if (s->pool && s->cap >= need)
+		return true;
+
+	if (s->pool) {
+		wl_shm_pool_destroy(s->pool);
+		s->pool = NULL;
+	}
+	if (s->mapped != MAP_FAILED) {
+		munmap(s->mapped, s->cap);
+		s->mapped = MAP_FAILED;
+	}
+	if (s->fd >= 0) {
+		close(s->fd);
+		s->fd = -1;
+	}
+	s->cap = 0;
+
+	fd = memfd_create("ohmydwl-thumb", MFD_CLOEXEC);
+	if (fd < 0 || ftruncate(fd, (off_t)need) < 0) {
+		if (fd >= 0)
+			close(fd);
+		return false;
+	}
+	mapped = mmap(NULL, need, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (mapped == MAP_FAILED) {
+		close(fd);
+		return false;
+	}
+	pool = wl_shm_create_pool(shm, fd, (int32_t)need);
+	if (!pool) {
+		munmap(mapped, need);
+		close(fd);
+		return false;
+	}
+	s->fd = fd;
+	s->mapped = mapped;
+	s->pool = pool;
+	s->cap = need;
+	return true;
+}
+
+static void
+shm_scratch_finish(ShmScratch *s)
+{
+	if (s->pool) {
+		wl_shm_pool_destroy(s->pool);
+		s->pool = NULL;
+	}
+	if (s->mapped != MAP_FAILED) {
+		munmap(s->mapped, s->cap);
+		s->mapped = MAP_FAILED;
+	}
+	if (s->fd >= 0) {
+		close(s->fd);
+		s->fd = -1;
+	}
+	s->cap = 0;
+}
+
 static void
 capture_all_thumbnails(PickerItem *items, size_t count)
 {
 	WaylandState ws = {0};
-	CaptureJob *jobs = NULL;
+	CaptureJob *mon_jobs = NULL;
+	size_t mon_count = 0;
+	ShmScratch scratch = { .mapped = MAP_FAILED, .fd = -1 };
 	OutputInfo *out, *out_tmp;
 	ToplevelInfo *tl, *tl_tmp;
+	long long budget_deadline;
 	size_t i;
 
 	wl_list_init(&ws.outputs);
@@ -609,118 +688,219 @@ capture_all_thumbnails(PickerItem *items, size_t count)
 	wl_display_roundtrip(ws.display);
 	wl_display_roundtrip(ws.display);
 
-	if (ws.capture_mgr && ws.shm && count > 0)
-		jobs = calloc(count, sizeof(*jobs));
+	budget_deadline = now_ms() + TOTAL_CAPTURE_BUDGET_MS;
 
-	if (jobs) {
-		/* Phase 1: create all capture sessions in parallel */
+	/* Count monitor items and fill window subtitles from foreign toplevel info */
+	for (i = 0; i < count; i++) {
+		if (items[i].kind == ITEM_MONITOR) {
+			mon_count++;
+		} else if (items[i].kind == ITEM_WINDOW && items[i].key && !items[i].subtitle) {
+			wl_list_for_each(tl, &ws.toplevels, link) {
+				if (!tl->closed && tl->identifier
+						&& strcmp(tl->identifier, items[i].key) == 0) {
+					if (tl->app_id && tl->app_id[0])
+						items[i].subtitle = xstrdup(tl->app_id);
+					break;
+				}
+			}
+		}
+	}
+
+	/* Phase A: capture monitors in parallel (usually 1-3 outputs waiting on vblank) */
+	if (ws.capture_mgr && ws.shm && ws.output_src_mgr && mon_count > 0)
+		mon_jobs = calloc(mon_count, sizeof(*mon_jobs));
+
+	if (mon_jobs) {
+		size_t m = 0;
+
 		for (i = 0; i < count; i++) {
-			jobs[i].item = &items[i];
-			jobs[i].mapped = MAP_FAILED;
-			jobs[i].fd = -1;
+			if (items[i].kind != ITEM_MONITOR)
+				continue;
+			mon_jobs[m].item = &items[i];
+			mon_jobs[m].mapped = MAP_FAILED;
+			mon_jobs[m].fd = -1;
 
-			if (items[i].kind == ITEM_MONITOR && items[i].key && ws.output_src_mgr) {
+			if (items[i].key) {
 				wl_list_for_each(out, &ws.outputs, link) {
 					if (out->name && strcmp(out->name, items[i].key) == 0) {
-						jobs[i].source = ext_output_image_capture_source_manager_v1_create_source(
+						mon_jobs[m].source = ext_output_image_capture_source_manager_v1_create_source(
 								ws.output_src_mgr, out->wl_output);
 						break;
 					}
 				}
-			} else if (items[i].kind == ITEM_WINDOW && items[i].key && ws.toplevel_src_mgr) {
-				wl_list_for_each(tl, &ws.toplevels, link) {
-					if (!tl->closed && tl->identifier
-							&& strcmp(tl->identifier, items[i].key) == 0) {
-						if (!items[i].subtitle && tl->app_id && tl->app_id[0])
-							items[i].subtitle = xstrdup(tl->app_id);
-						jobs[i].source = ext_foreign_toplevel_image_capture_source_manager_v1_create_source(
-								ws.toplevel_src_mgr, tl->handle);
-						break;
+			}
+			if (mon_jobs[m].source) {
+				mon_jobs[m].session = ext_image_copy_capture_manager_v1_create_session(
+						ws.capture_mgr, mon_jobs[m].source, 0);
+				if (mon_jobs[m].session)
+					ext_image_copy_capture_session_v1_add_listener(
+							mon_jobs[m].session, &session_listener, &mon_jobs[m]);
+			}
+			m++;
+		}
+
+		wait_jobs(ws.display, mon_jobs, mon_count, all_jobs_constraints_ready, CAPTURE_TIMEOUT_MS);
+
+		for (m = 0; m < mon_count; m++) {
+			uint32_t bpp;
+			int r_off, g_off, b_off;
+
+			if (!mon_jobs[m].session || !mon_jobs[m].constraints_done || mon_jobs[m].stopped
+					|| !mon_jobs[m].has_format || mon_jobs[m].width == 0 || mon_jobs[m].height == 0
+					|| mon_jobs[m].width > 16384 || mon_jobs[m].height > 16384)
+				continue;
+			if (!shm_format_layout(mon_jobs[m].shm_format, &bpp, &r_off, &g_off, &b_off))
+				continue;
+
+			mon_jobs[m].stride = (mon_jobs[m].width * bpp + 3u) & ~3u;
+			mon_jobs[m].buf_size = (size_t)mon_jobs[m].stride * (size_t)mon_jobs[m].height;
+			if (mon_jobs[m].buf_size == 0 || mon_jobs[m].buf_size > (size_t)INT32_MAX)
+				continue;
+
+			mon_jobs[m].fd = memfd_create("ohmydwl-thumb", MFD_CLOEXEC);
+			if (mon_jobs[m].fd < 0 || ftruncate(mon_jobs[m].fd, (off_t)mon_jobs[m].buf_size) < 0)
+				continue;
+
+			mon_jobs[m].mapped = mmap(NULL, mon_jobs[m].buf_size, PROT_READ | PROT_WRITE,
+					MAP_SHARED, mon_jobs[m].fd, 0);
+			if (mon_jobs[m].mapped == MAP_FAILED)
+				continue;
+
+			mon_jobs[m].pool = wl_shm_create_pool(ws.shm, mon_jobs[m].fd, (int32_t)mon_jobs[m].buf_size);
+			if (!mon_jobs[m].pool)
+				continue;
+
+			mon_jobs[m].buffer = wl_shm_pool_create_buffer(mon_jobs[m].pool, 0,
+					(int32_t)mon_jobs[m].width, (int32_t)mon_jobs[m].height,
+					(int32_t)mon_jobs[m].stride, mon_jobs[m].shm_format);
+			if (!mon_jobs[m].buffer)
+				continue;
+
+			mon_jobs[m].frame = ext_image_copy_capture_session_v1_create_frame(mon_jobs[m].session);
+			if (!mon_jobs[m].frame)
+				continue;
+			ext_image_copy_capture_frame_v1_add_listener(
+					mon_jobs[m].frame, &frame_listener, &mon_jobs[m]);
+			ext_image_copy_capture_frame_v1_attach_buffer(mon_jobs[m].frame, mon_jobs[m].buffer);
+			ext_image_copy_capture_frame_v1_damage_buffer(mon_jobs[m].frame, 0, 0,
+					(int32_t)mon_jobs[m].width, (int32_t)mon_jobs[m].height);
+			ext_image_copy_capture_frame_v1_capture(mon_jobs[m].frame);
+		}
+
+		wait_jobs(ws.display, mon_jobs, mon_count, all_jobs_frames_done, CAPTURE_TIMEOUT_MS);
+
+		for (m = 0; m < mon_count; m++) {
+			if (mon_jobs[m].ready && !mon_jobs[m].failed && mon_jobs[m].mapped != MAP_FAILED) {
+				mon_jobs[m].item->rgba = downscale_to_rgba(
+						(const uint8_t *)mon_jobs[m].mapped, mon_jobs[m].width,
+						mon_jobs[m].height, mon_jobs[m].stride, mon_jobs[m].shm_format,
+						&mon_jobs[m].item->thumb_w, &mon_jobs[m].item->thumb_h);
+			}
+			if (mon_jobs[m].frame)
+				ext_image_copy_capture_frame_v1_destroy(mon_jobs[m].frame);
+			if (mon_jobs[m].session)
+				ext_image_copy_capture_session_v1_destroy(mon_jobs[m].session);
+			if (mon_jobs[m].source)
+				ext_image_capture_source_v1_destroy(mon_jobs[m].source);
+			if (mon_jobs[m].buffer)
+				wl_buffer_destroy(mon_jobs[m].buffer);
+			if (mon_jobs[m].pool)
+				wl_shm_pool_destroy(mon_jobs[m].pool);
+			if (mon_jobs[m].mapped != MAP_FAILED)
+				munmap(mon_jobs[m].mapped, mon_jobs[m].buf_size);
+			if (mon_jobs[m].fd >= 0)
+				close(mon_jobs[m].fd);
+		}
+		free(mon_jobs);
+		wl_display_roundtrip(ws.display);
+	}
+
+	/* Phase B: capture windows one at a time using a single reusable SHM buffer so
+	 * peak memory stays O(1) in both picker and compositor regardless of window count. */
+	if (ws.capture_mgr && ws.shm && ws.toplevel_src_mgr) {
+		for (i = 0; i < count; i++) {
+			CaptureJob job = { .item = &items[i], .mapped = MAP_FAILED, .fd = -1 };
+			long long rem;
+			uint32_t bpp;
+			int r_off, g_off, b_off;
+
+			if (items[i].kind != ITEM_WINDOW || !items[i].key)
+				continue;
+
+			rem = budget_deadline - now_ms();
+			if (rem <= 0)
+				break;
+
+			wl_list_for_each(tl, &ws.toplevels, link) {
+				if (!tl->closed && tl->identifier
+						&& strcmp(tl->identifier, items[i].key) == 0) {
+					job.source = ext_foreign_toplevel_image_capture_source_manager_v1_create_source(
+							ws.toplevel_src_mgr, tl->handle);
+					break;
+				}
+			}
+			if (!job.source)
+				continue;
+
+			job.session = ext_image_copy_capture_manager_v1_create_session(
+					ws.capture_mgr, job.source, 0);
+			if (job.session) {
+				int wait_ms = rem < CAPTURE_TIMEOUT_MS ? (int)rem : CAPTURE_TIMEOUT_MS;
+				ext_image_copy_capture_session_v1_add_listener(
+						job.session, &session_listener, &job);
+				wait_jobs(ws.display, &job, 1, all_jobs_constraints_ready, wait_ms);
+			}
+
+			if (job.session && job.constraints_done && !job.stopped
+					&& job.has_format && job.width > 0 && job.height > 0
+					&& job.width <= 16384 && job.height <= 16384
+					&& shm_format_layout(job.shm_format, &bpp, &r_off, &g_off, &b_off)) {
+				job.stride = (job.width * bpp + 3u) & ~3u;
+				job.buf_size = (size_t)job.stride * (size_t)job.height;
+
+				if (shm_scratch_ensure(&scratch, ws.shm, job.buf_size)) {
+					job.buffer = wl_shm_pool_create_buffer(scratch.pool, 0,
+							(int32_t)job.width, (int32_t)job.height,
+							(int32_t)job.stride, job.shm_format);
+					if (job.buffer) {
+						job.frame = ext_image_copy_capture_session_v1_create_frame(job.session);
+						if (job.frame) {
+							rem = budget_deadline - now_ms();
+							if (rem > 0) {
+								int wait_ms = rem < CAPTURE_TIMEOUT_MS ? (int)rem : CAPTURE_TIMEOUT_MS;
+								ext_image_copy_capture_frame_v1_add_listener(
+										job.frame, &frame_listener, &job);
+								ext_image_copy_capture_frame_v1_attach_buffer(job.frame, job.buffer);
+								ext_image_copy_capture_frame_v1_damage_buffer(job.frame, 0, 0,
+										(int32_t)job.width, (int32_t)job.height);
+								ext_image_copy_capture_frame_v1_capture(job.frame);
+								wait_jobs(ws.display, &job, 1, all_jobs_frames_done, wait_ms);
+							}
+						}
 					}
 				}
 			}
 
-			if (jobs[i].source) {
-				jobs[i].session = ext_image_copy_capture_manager_v1_create_session(
-						ws.capture_mgr, jobs[i].source, 0);
-				if (jobs[i].session)
-					ext_image_copy_capture_session_v1_add_listener(
-							jobs[i].session, &session_listener, &jobs[i]);
+			if (job.ready && !job.failed && scratch.mapped != MAP_FAILED) {
+				items[i].rgba = downscale_to_rgba(
+						(const uint8_t *)scratch.mapped, job.width,
+						job.height, job.stride, job.shm_format,
+						&items[i].thumb_w, &items[i].thumb_h);
 			}
+
+			if (job.frame)
+				ext_image_copy_capture_frame_v1_destroy(job.frame);
+			if (job.session)
+				ext_image_copy_capture_session_v1_destroy(job.session);
+			if (job.source)
+				ext_image_capture_source_v1_destroy(job.source);
+			if (job.buffer)
+				wl_buffer_destroy(job.buffer);
+			/* Roundtrip so the compositor tears down this window's capture scene
+			 * before the next window allocates one. */
+			wl_display_roundtrip(ws.display);
 		}
-
-		wait_jobs(ws.display, jobs, count, all_jobs_constraints_ready, CAPTURE_TIMEOUT_MS);
-
-		/* Phase 2: allocate SHM buffers and trigger all frame captures in parallel */
-		for (i = 0; i < count; i++) {
-			uint32_t bpp;
-			int r_off, g_off, b_off;
-
-			if (!jobs[i].session || !jobs[i].constraints_done || jobs[i].stopped
-					|| !jobs[i].has_format || jobs[i].width == 0 || jobs[i].height == 0
-					|| jobs[i].width > 16384 || jobs[i].height > 16384)
-				continue;
-			if (!shm_format_layout(jobs[i].shm_format, &bpp, &r_off, &g_off, &b_off))
-				continue;
-
-			jobs[i].stride = (jobs[i].width * bpp + 3u) & ~3u;
-			jobs[i].buf_size = (size_t)jobs[i].stride * (size_t)jobs[i].height;
-			jobs[i].fd = memfd_create("ohmydwl-thumb", MFD_CLOEXEC);
-			if (jobs[i].fd < 0 || ftruncate(jobs[i].fd, (off_t)jobs[i].buf_size) < 0)
-				continue;
-
-			jobs[i].mapped = mmap(NULL, jobs[i].buf_size, PROT_READ | PROT_WRITE,
-					MAP_SHARED, jobs[i].fd, 0);
-			if (jobs[i].mapped == MAP_FAILED)
-				continue;
-
-			jobs[i].pool = wl_shm_create_pool(ws.shm, jobs[i].fd, (int32_t)jobs[i].buf_size);
-			if (!jobs[i].pool)
-				continue;
-
-			jobs[i].buffer = wl_shm_pool_create_buffer(jobs[i].pool, 0,
-					(int32_t)jobs[i].width, (int32_t)jobs[i].height,
-					(int32_t)jobs[i].stride, jobs[i].shm_format);
-			if (!jobs[i].buffer)
-				continue;
-
-			jobs[i].frame = ext_image_copy_capture_session_v1_create_frame(jobs[i].session);
-			if (!jobs[i].frame)
-				continue;
-			ext_image_copy_capture_frame_v1_add_listener(
-					jobs[i].frame, &frame_listener, &jobs[i]);
-			ext_image_copy_capture_frame_v1_attach_buffer(jobs[i].frame, jobs[i].buffer);
-			ext_image_copy_capture_frame_v1_damage_buffer(jobs[i].frame, 0, 0,
-					(int32_t)jobs[i].width, (int32_t)jobs[i].height);
-			ext_image_copy_capture_frame_v1_capture(jobs[i].frame);
-		}
-
-		wait_jobs(ws.display, jobs, count, all_jobs_frames_done, CAPTURE_TIMEOUT_MS);
-
-		/* Phase 3: downscale completed frames and release capture resources */
-		for (i = 0; i < count; i++) {
-			if (jobs[i].ready && !jobs[i].failed && jobs[i].mapped != MAP_FAILED) {
-				jobs[i].item->rgba = downscale_to_rgba(
-						(const uint8_t *)jobs[i].mapped, jobs[i].width,
-						jobs[i].height, jobs[i].stride, jobs[i].shm_format,
-						&jobs[i].item->thumb_w, &jobs[i].item->thumb_h);
-			}
-			if (jobs[i].frame)
-				ext_image_copy_capture_frame_v1_destroy(jobs[i].frame);
-			if (jobs[i].session)
-				ext_image_copy_capture_session_v1_destroy(jobs[i].session);
-			if (jobs[i].source)
-				ext_image_capture_source_v1_destroy(jobs[i].source);
-			if (jobs[i].buffer)
-				wl_buffer_destroy(jobs[i].buffer);
-			if (jobs[i].pool)
-				wl_shm_pool_destroy(jobs[i].pool);
-			if (jobs[i].mapped != MAP_FAILED)
-				munmap(jobs[i].mapped, jobs[i].buf_size);
-			if (jobs[i].fd >= 0)
-				close(jobs[i].fd);
-		}
-		free(jobs);
+		shm_scratch_finish(&scratch);
 		wl_display_roundtrip(ws.display);
 	}
 
