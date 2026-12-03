@@ -61,7 +61,6 @@ if [[ ! -f "$cfg/xdg-desktop-portal-wlr/config" ]]; then
 	install -Dm644 "$dir/dwl/xdg-desktop-portal-wlr.conf" "$cfg/xdg-desktop-portal-wlr/config"
 fi
 
-if [[ -d "$dir/noctalia" && ! "$dir/noctalia" -ef "$state/noctalia" ]]; then
-	mkdir -p "$state/noctalia"
-	cp -a "$dir/noctalia/." "$state/noctalia/"
+if [[ -f "$dir/noctalia/settings.toml" && ! "$dir/noctalia/settings.toml" -ef "$state/noctalia/settings.toml" ]]; then
+	install -Dm644 "$dir/noctalia/settings.toml" "$state/noctalia/settings.toml"
 fi

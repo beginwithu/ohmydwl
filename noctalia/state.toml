@@ -1,6 +1,0 @@
-[security_migrations]
-calendar_credentials_v1 = true
-
-[theme_templates]
-applied_builtin_ids = "foot gtk3 gtk4 kcolorscheme qt"
-applied_community_ids = ""

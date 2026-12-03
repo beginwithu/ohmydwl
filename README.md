@@ -33,7 +33,7 @@ static const MonitorRule monrules[] = {
 ./install.sh
 ```
 
-Installs dependencies (including `noctalia`, `gnome-keyring`, PipeWire, and `xdg-desktop-portal-*`), builds `dwl` and `ohmydwl-share-picker`, installs the session and portal configs, and copies `noctalia/` to `~/.local/state/noctalia`.
+Installs dependencies (including `noctalia`, `gnome-keyring`, PipeWire, and `xdg-desktop-portal-*`), builds `dwl` and `ohmydwl-share-picker`, installs the session and portal configs, and copies `noctalia/settings.toml` to `~/.local/state/noctalia/settings.toml`.
 
 Flags:
 - `--deps-only`: install packages only.
