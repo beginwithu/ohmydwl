@@ -138,9 +138,8 @@ typedef struct {
 	struct wlr_box xdg_geom; /* last committed xdg geometry for commitnotify fast path */
 	struct wlr_box min_size; /* last seen min size hints */
 	struct wlr_box max_size; /* last seen max size hints */
-	struct wlr_scene_node *snapshot; /* content shown while resizing */
-	uint32_t resize_serial; /* nonzero while waiting for a resized buffer */
 	struct wlr_box bounds; /* only width and height are used */
+	struct wlr_scene_node *snapshot; /* content shown while resizing */
 	union {
 		struct wlr_xdg_surface *xdg;
 		struct wlr_xwayland_surface *xwayland;
@@ -149,6 +148,8 @@ typedef struct {
 	struct wlr_ext_foreign_toplevel_handle_v1 *foreign_toplevel_handle;
 	struct wlr_scene *image_capture_scene;
 	struct wlr_ext_image_capture_source_v1 *image_capture_source;
+	struct wl_event_source *capture_cleanup_idle;
+	struct wl_list capture_watchers; /* CaptureRef.link */
 	union {
 		struct wlr_scene_tree *image_capture_tree;
 		struct wlr_scene_surface *image_capture_scene_surface;
@@ -170,9 +171,11 @@ typedef struct {
 	struct wl_listener set_geometry;
 	struct wl_listener set_hints;
 #endif
-	unsigned int bw;
+	uint32_t resize_serial; /* nonzero while waiting for a resized buffer */
+	uint32_t capture_refs;
 	uint32_t tags;
-	int isfloating, isurgent, isfullscreen;
+	unsigned int bw;
+	uint8_t isfloating, isurgent, isfullscreen;
 } Client;
 
 typedef struct {
@@ -223,9 +226,31 @@ typedef struct {
 	void (*arrange)(Monitor *);
 } Layout;
 
+typedef struct {
+	uint32_t state;
+	uint32_t numclients;
+	uint32_t is_focused_client;
+} DwlIpcTagState;
+
+typedef struct {
+	DwlIpcTagState tags[31]; /* sized for max TAGCOUNT (31) */
+	struct wlr_box focused_geom;
+	uint64_t title_h1, title_h2;
+	uint64_t appid_h1, appid_h2;
+	size_t title_len;
+	size_t appid_len;
+	uint32_t layout_idx;
+	uint32_t active;
+	uint32_t fullscreen;
+	uint32_t floating;
+	char ltsymbol[16];
+	uint8_t valid;
+} DwlIpcState;
+
 struct Monitor {
 	struct wl_list link;
 	struct wl_list dwl_ipc_outputs;
+	DwlIpcState ipc_cache;
 	struct wlr_output *wlr_output;
 	struct wlr_scene_output *scene_output;
 	struct wlr_scene_rect *fullscreen_bg; /* See createmon() for info */
@@ -247,7 +272,6 @@ struct Monitor {
 	unsigned int sellt;
 	uint32_t tagset[2];
 	float mfact;
-	int gamma_lut_changed;
 	int nmaster;
 	char ltsymbol[16];
 	int asleep;
@@ -269,6 +293,17 @@ typedef struct {
 	struct wlr_pointer_constraint_v1 *constraint;
 	struct wl_listener destroy;
 } PointerConstraint;
+
+typedef struct {
+	struct wl_listener commit;
+	struct wl_listener destroy;
+} PopupListener;
+
+typedef struct {
+	struct wl_list link; /* Client.capture_watchers */
+	struct wl_listener destroy;
+	Client *c;
+} CaptureRef;
 
 typedef struct {
 	const char *id;
@@ -300,7 +335,11 @@ static void arrangelayers(Monitor *m);
 static void autostartexec(void);
 static void axisnotify(struct wl_listener *listener, void *data);
 static void buttonpress(struct wl_listener *listener, void *data);
+static void capturecleanupidle(void *data);
+static void capturerefdestroy(struct wl_listener *listener, void *data);
 static void capturerequest(struct wl_listener *listener, void *data);
+static void capturesessionnotify(struct wl_listener *listener, void *data);
+static void destroycapture(Client *c);
 static void chvt(const Arg *arg);
 static void checkidleinhibitor(struct wlr_surface *exclude);
 static void cleanup(void);
@@ -314,7 +353,7 @@ static void commitpopup(struct wl_listener *listener, void *data);
 static void createdecoration(struct wl_listener *listener, void *data);
 static void createidleinhibitor(struct wl_listener *listener, void *data);
 static void createkeyboard(struct wlr_keyboard *keyboard);
-static KeyboardGroup *createkeyboardgroup(void);
+static KeyboardGroup *createkeyboardgroup(struct xkb_keymap *shared_keymap);
 static void createlayersurface(struct wl_listener *listener, void *data);
 static void createlocksurface(struct wl_listener *listener, void *data);
 static void createmon(struct wl_listener *listener, void *data);
@@ -334,6 +373,7 @@ static void destroylock(SessionLock *lock, int unlocked);
 static void destroylocksurface(struct wl_listener *listener, void *data);
 static void destroynotify(struct wl_listener *listener, void *data);
 static void destroypointerconstraint(struct wl_listener *listener, void *data);
+static void destroypopup(struct wl_listener *listener, void *data);
 static void destroysessionlock(struct wl_listener *listener, void *data);
 static void destroykeyboardgroup(struct wl_listener *listener, void *data);
 static Monitor *dirtomon(enum wlr_direction dir);
@@ -472,6 +512,7 @@ static struct wlr_virtual_pointer_manager_v1 *virtual_pointer_mgr;
 static struct wlr_cursor_shape_manager_v1 *cursor_shape_mgr;
 static struct wlr_output_power_manager_v1 *power_mgr;
 static struct wlr_ext_foreign_toplevel_list_v1 *foreign_toplevel_list;
+static struct wlr_ext_image_copy_capture_manager_v1 *image_copy_capture_mgr;
 static struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1 *ext_foreign_toplevel_image_capture_source_manager_v1;
 
 static struct wlr_pointer_constraints_v1 *pointer_constraints;
@@ -498,7 +539,12 @@ static struct wl_list mons;
 static Monitor *selmon;
 static int enablegaps = 1;   /* enables gaps, used by togglegaps */
 static struct wl_event_source *status_idle; /* pending coalesced printstatus() */
-static uint8_t consumed[KEY_MAX + 1];
+static size_t ipc_output_count;
+static int cursor_is_default;
+static uint64_t consumed[(KEY_MAX + 64) / 64];
+#define CONSUMED_GET(k)   ((k) <= KEY_MAX && (consumed[(k) >> 6] & (1ULL << ((k) & 63))))
+#define CONSUMED_SET(k)   do { if ((k) <= KEY_MAX) consumed[(k) >> 6] |= (1ULL << ((k) & 63)); } while (0)
+#define CONSUMED_CLEAR(k) do { if ((k) <= KEY_MAX) consumed[(k) >> 6] &= ~(1ULL << ((k) & 63)); } while (0)
 
 /* Transactions: the scene graph is updated only once all visible clients have
  * committed buffers with their new size, or after TRANSACTION_TIMEOUT ms */
@@ -540,6 +586,7 @@ static struct wl_listener start_drag = {.notify = startdrag};
 static struct wl_listener drag_icon_destroy = {.notify = destroydragicon};
 static struct wl_listener new_session_lock = {.notify = locksession};
 static struct wl_listener new_foreign_toplevel_capture_request = {.notify = capturerequest};
+static struct wl_listener new_image_copy_capture_session = {.notify = capturesessionnotify};
 
 static struct zdwl_ipc_manager_v2_interface dwl_manager_implementation = {.release = dwl_ipc_manager_release, .get_output = dwl_ipc_manager_get_output};
 static struct zdwl_ipc_output_v2_interface dwl_output_implementation = {.release = dwl_ipc_output_release, .set_tags = dwl_ipc_output_set_tags, .set_layout = dwl_ipc_output_set_layout, .set_client_tags = dwl_ipc_output_set_client_tags};
@@ -751,9 +798,7 @@ arrange(Monitor *m)
 
 	wl_list_for_each(c, &clients, link) {
 		if (c->mon == m)
-			client_set_suspended(c, !VISIBLEON(c, m)
-					&& (!c->image_capture_source
-					|| wl_list_empty(&c->image_capture_source->resources)));
+			client_set_suspended(c, !VISIBLEON(c, m) && !c->capture_refs);
 	}
 
 	snprintf(m->ltsymbol, sizeof(m->ltsymbol), "%s", m->lt[m->sellt]->symbol);
@@ -969,10 +1014,100 @@ buttonpress(struct wl_listener *listener, void *data)
 }
 
 void
+destroycapture(Client *c)
+{
+	CaptureRef *ref, *tmp;
+
+	if (c->capture_cleanup_idle) {
+		wl_event_source_remove(c->capture_cleanup_idle);
+		c->capture_cleanup_idle = NULL;
+	}
+	wl_list_for_each_safe(ref, tmp, &c->capture_watchers, link) {
+		wl_list_remove(&ref->destroy.link);
+		wl_list_remove(&ref->link);
+		free(ref);
+	}
+	c->capture_refs = 0;
+
+	if (c->image_capture_scene) {
+#ifdef XWAYLAND
+		if (c->type != XDGShell && c->capture.image_capture_scene_surface) {
+			wlr_scene_node_destroy(&c->capture.image_capture_scene_surface->buffer->node);
+			c->capture.image_capture_scene_surface = NULL;
+		}
+#endif
+		wlr_scene_node_destroy(&c->image_capture_scene->tree.node);
+		c->image_capture_scene = NULL;
+	}
+	c->capture.image_capture_tree = NULL;
+	c->image_capture_source = NULL;
+}
+
+void
+capturecleanupidle(void *data)
+{
+	Client *c = data;
+
+	c->capture_cleanup_idle = NULL;
+	if (c->capture_refs > 0)
+		return;
+
+	destroycapture(c);
+	if (c->mon && client_surface(c) && client_surface(c)->mapped)
+		client_set_suspended(c, !VISIBLEON(c, c->mon));
+}
+
+void
+capturerefdestroy(struct wl_listener *listener, void *data)
+{
+	CaptureRef *ref = wl_container_of(listener, ref, destroy);
+	Client *c = ref->c;
+
+	wl_list_remove(&ref->destroy.link);
+	wl_list_remove(&ref->link);
+	free(ref);
+
+	if (c && c->capture_refs > 0 && --c->capture_refs == 0 && !c->capture_cleanup_idle)
+		c->capture_cleanup_idle = wl_event_loop_add_idle(event_loop, capturecleanupidle, c);
+}
+
+void
+capturesessionnotify(struct wl_listener *listener, void *data)
+{
+	struct wlr_ext_image_copy_capture_session_v1 *cap_session = data;
+	Client *c;
+	CaptureRef *ref;
+
+	wl_list_for_each(c, &clients, link) {
+		if (c->image_capture_source && c->image_capture_source == cap_session->source) {
+			if (c->capture_cleanup_idle) {
+				wl_event_source_remove(c->capture_cleanup_idle);
+				c->capture_cleanup_idle = NULL;
+			}
+			ref = ecalloc(1, sizeof(*ref));
+			ref->c = c;
+			wl_list_insert(&c->capture_watchers, &ref->link);
+			c->capture_refs++;
+			LISTEN(&cap_session->events.destroy, &ref->destroy, capturerefdestroy);
+			return;
+		}
+	}
+}
+
+void
 capturerequest(struct wl_listener *listener, void *data)
 {
 	struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request *request = data;
 	Client *view = request->toplevel_handle->data;
+	CaptureRef *ref;
+
+	if (!view)
+		return;
+
+	if (view->capture_cleanup_idle) {
+		wl_event_source_remove(view->capture_cleanup_idle);
+		view->capture_cleanup_idle = NULL;
+	}
 
 	if (!view->image_capture_scene) {
 		if (!client_surface(view) || !client_surface(view)->mapped)
@@ -991,12 +1126,30 @@ capturerequest(struct wl_listener *listener, void *data)
 	if (!view->image_capture_source) {
 		view->image_capture_source = wlr_ext_image_capture_source_v1_create_with_scene_node(
 				&view->image_capture_scene->tree.node, event_loop, alloc, drw);
-		if (!view->image_capture_source)
+		if (!view->image_capture_source) {
+			if (view->capture_refs == 0)
+				destroycapture(view);
 			return;
+		}
 	}
 
-	wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(
-		request, view->image_capture_source);
+	if (!wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(
+			request, view->image_capture_source)) {
+		if (view->capture_refs == 0)
+			destroycapture(view);
+		return;
+	}
+
+	if (!wl_list_empty(&view->image_capture_source->resources)) {
+		struct wl_resource *res = wl_resource_from_link(
+				view->image_capture_source->resources.next);
+		ref = ecalloc(1, sizeof(*ref));
+		ref->c = view;
+		wl_list_insert(&view->capture_watchers, &ref->link);
+		view->capture_refs++;
+		ref->destroy.notify = capturerefdestroy;
+		wl_resource_add_destroy_listener(res, &ref->destroy);
+	}
 
 	client_set_suspended(view, 0);
 }
@@ -1025,40 +1178,91 @@ checkidleinhibitor(struct wlr_surface *exclude)
 	wlr_idle_notifier_v1_set_inhibited(idle_notifier, inhibited);
 }
 
-void
-cleanup(void)
+static void
+reapchildren(void)
 {
-	size_t i;
-	char **name;
+	sigset_t chld, old;
+	size_t i, alive;
+	struct timespec ts = { .tv_sec = 0, .tv_nsec = 10000000L }; /* 10 ms */
+	int attempt;
 
-	cleanuplisteners();
-#ifdef XWAYLAND
-	wlr_xwayland_destroy(xwayland);
-	xwayland = NULL;
-#endif
-	if (status_idle) {
-		wl_event_source_remove(status_idle);
-		status_idle = NULL;
+	sigemptyset(&chld);
+	sigaddset(&chld, SIGCHLD);
+	sigprocmask(SIG_BLOCK, &chld, &old);
+
+	if (autostart_pids) {
+		for (i = 0; i < autostart_len; i++) {
+			if (autostart_pids[i] > 0)
+				kill(-autostart_pids[i], SIGTERM);
+		}
 	}
-	wl_display_destroy_clients(dpy);
-	
-	/* kill child processes */
+	if (child_pid > 0)
+		kill(-child_pid, SIGTERM);
+
+	for (attempt = 0; attempt < 100; attempt++) {
+		alive = 0;
+		if (autostart_pids) {
+			for (i = 0; i < autostart_len; i++) {
+				if (autostart_pids[i] <= 0)
+					continue;
+				if (waitpid(autostart_pids[i], NULL, WNOHANG) == 0)
+					alive++;
+				else
+					autostart_pids[i] = -1;
+			}
+		}
+		if (child_pid > 0) {
+			if (waitpid(child_pid, NULL, WNOHANG) == 0)
+				alive++;
+			else
+				child_pid = -1;
+		}
+		if (!alive)
+			break;
+		nanosleep(&ts, NULL);
+	}
+
 	if (autostart_pids) {
 		for (i = 0; i < autostart_len; i++) {
 			if (autostart_pids[i] > 0) {
-				kill(-autostart_pids[i], SIGTERM);
+				kill(-autostart_pids[i], SIGKILL);
 				waitpid(autostart_pids[i], NULL, 0);
+				autostart_pids[i] = -1;
 			}
 		}
 		free(autostart_pids);
 		autostart_pids = NULL;
 		autostart_len = 0;
 	}
-
 	if (child_pid > 0) {
-		kill(-child_pid, SIGTERM);
+		kill(-child_pid, SIGKILL);
 		waitpid(child_pid, NULL, 0);
+		child_pid = -1;
 	}
+
+	sigprocmask(SIG_SETMASK, &old, NULL);
+}
+
+void
+cleanup(void)
+{
+	char **name;
+
+	cleanuplisteners();
+#ifdef XWAYLAND
+	if (xwayland) {
+		wlr_xwayland_destroy(xwayland);
+		xwayland = NULL;
+	}
+#endif
+	if (status_idle) {
+		wl_event_source_remove(status_idle);
+		status_idle = NULL;
+	}
+	wl_display_destroy_clients(dpy);
+
+	/* Terminate child processes with a bounded grace period so logout never hangs */
+	reapchildren();
 	wlr_xcursor_manager_destroy(cursor_mgr);
 
 	destroykeyboardgroup(&kb_group->destroy, NULL);
@@ -1149,6 +1353,7 @@ cleanuplisteners(void)
 	wl_list_remove(&start_drag.link);
 	wl_list_remove(&new_session_lock.link);
 	wl_list_remove(&new_foreign_toplevel_capture_request.link);
+	wl_list_remove(&new_image_copy_capture_session.link);
 #ifdef XWAYLAND
 	if (xwayland) {
 		wl_list_remove(&new_xwayland_surface.link);
@@ -1271,13 +1476,12 @@ commitnotify(struct wl_listener *listener, void *data)
 	 * geometry, size hints, and pending transaction state did not change. */
 	{
 		struct wlr_xdg_toplevel_state *st = &c->surface.xdg->toplevel->current;
-		if (c->resize_serial
-				|| !wlr_box_equal(&c->geom, &c->current)
-				|| !wlr_box_equal(&c->xdg_geom, &c->surface.xdg->geometry)
+		if (!wlr_box_equal(&c->xdg_geom, &c->surface.xdg->geometry)
 				|| c->min_size.width != st->min_width
 				|| c->min_size.height != st->min_height
 				|| c->max_size.width != st->max_width
-				|| c->max_size.height != st->max_height) {
+				|| c->max_size.height != st->max_height
+				|| (!c->resize_serial && !wlr_box_equal(&c->geom, &c->current))) {
 			c->xdg_geom = c->surface.xdg->geometry;
 			c->min_size.width = st->min_width;
 			c->min_size.height = st->min_height;
@@ -1291,6 +1495,7 @@ commitnotify(struct wl_listener *listener, void *data)
 void
 commitpopup(struct wl_listener *listener, void *data)
 {
+	PopupListener *pl = wl_container_of(listener, pl, commit);
 	struct wlr_surface *surface = data;
 	struct wlr_xdg_popup *popup = wlr_xdg_popup_try_from_wlr_surface(surface);
 	LayerSurface *l = NULL;
@@ -1298,11 +1503,15 @@ commitpopup(struct wl_listener *listener, void *data)
 	struct wlr_box box;
 	int type = -1;
 
-	if (!popup->base->initial_commit)
+	if (!popup || !popup->base->initial_commit)
 		return;
 
+	wl_list_remove(&pl->commit.link);
+	wl_list_remove(&pl->destroy.link);
+	free(pl);
+
 	type = toplevel_from_wlr_surface(popup->base->surface, &c, &l);
-	if (!popup->parent || type < 0)
+	if (!popup->parent || !popup->parent->data || type < 0)
 		return;
 	popup->base->surface->data = wlr_scene_xdg_surface_create(
 			popup->parent->data, popup->base);
@@ -1314,8 +1523,6 @@ commitpopup(struct wl_listener *listener, void *data)
 	box.x -= (type == LayerShell ? l->scene->node.x : c->geom.x - c->surface.xdg->geometry.x);
 	box.y -= (type == LayerShell ? l->scene->node.y : c->geom.y - c->surface.xdg->geometry.y);
 	wlr_xdg_popup_unconstrain_from_box(popup, &box);
-	wl_list_remove(&listener->link);
-	free(listener);
 }
 
 void
@@ -1351,24 +1558,27 @@ createkeyboard(struct wlr_keyboard *keyboard)
 }
 
 KeyboardGroup *
-createkeyboardgroup(void)
+createkeyboardgroup(struct xkb_keymap *shared_keymap)
 {
 	KeyboardGroup *group = ecalloc(1, sizeof(*group));
-	struct xkb_context *context;
-	struct xkb_keymap *keymap;
 
 	group->wlr_group = wlr_keyboard_group_create();
 	group->wlr_group->data = group;
 
-	/* Prepare an XKB keymap and assign it to the keyboard group. */
-	context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-	if (!(keymap = xkb_keymap_new_from_names(context, &xkb_rules,
-				XKB_KEYMAP_COMPILE_NO_FLAGS)))
-		die("failed to compile keymap");
+	if (shared_keymap) {
+		wlr_keyboard_set_keymap(&group->wlr_group->keyboard, shared_keymap);
+	} else {
+		/* Compile XKB keymap once for the primary keyboard group. */
+		struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+		struct xkb_keymap *keymap = xkb_keymap_new_from_names(context, &xkb_rules,
+				XKB_KEYMAP_COMPILE_NO_FLAGS);
+		if (!keymap)
+			die("failed to compile keymap");
 
-	wlr_keyboard_set_keymap(&group->wlr_group->keyboard, keymap);
-	xkb_keymap_unref(keymap);
-	xkb_context_unref(context);
+		wlr_keyboard_set_keymap(&group->wlr_group->keyboard, keymap);
+		xkb_keymap_unref(keymap);
+		xkb_context_unref(context);
+	}
 
 	wlr_keyboard_set_repeat_info(&group->wlr_group->keyboard, repeat_rate, repeat_delay);
 
@@ -1378,12 +1588,9 @@ createkeyboardgroup(void)
 
 	group->key_repeat_source = wl_event_loop_add_timer(event_loop, keyrepeat, group);
 
-	/* A seat can only have one keyboard, but this is a limitation of the
-	 * Wayland protocol - not wlroots. We assign all connected keyboards to the
-	 * same wlr_keyboard_group, which provides a single wlr_keyboard interface for
-	 * all of them. Set this combined wlr_keyboard as the seat keyboard.
-	 */
-	wlr_seat_set_keyboard(seat, &group->wlr_group->keyboard);
+	/* A seat can only have one keyboard, so assign the primary group as seat keyboard. */
+	if (!shared_keymap)
+		wlr_seat_set_keyboard(seat, &group->wlr_group->keyboard);
 	return group;
 }
 
@@ -1411,7 +1618,7 @@ createlayersurface(struct wl_listener *listener, void *data)
 	l->mon = layer_surface->output->data;
 	l->scene_layer = wlr_scene_layer_surface_v1_create(scene_layer, layer_surface);
 	l->scene = l->scene_layer->tree;
-	l->popups = surface->data = wlr_scene_tree_create(layer_surface->current.layer
+	l->popups = surface->data = wlr_scene_tree_create(layer_surface->pending.layer
 			< ZWLR_LAYER_SHELL_V1_LAYER_TOP ? layers[LyrTop] : scene_layer);
 	l->scene->node.data = l->popups->node.data = l;
 
@@ -1565,6 +1772,7 @@ createnotify(struct wl_listener *listener, void *data)
 	c = toplevel->base->data = ecalloc(1, sizeof(*c));
 	c->surface.xdg = toplevel->base;
 	c->bw = borderpx;
+	wl_list_init(&c->capture_watchers);
 
 	LISTEN(&toplevel->base->surface->events.commit, &c->commit, commitnotify);
 	LISTEN(&toplevel->base->surface->events.map, &c->map, mapnotify);
@@ -1634,7 +1842,9 @@ createpopup(struct wl_listener *listener, void *data)
 	/* This event is raised when a client (either xdg-shell or layer-shell)
 	 * creates a new popup. */
 	struct wlr_xdg_popup *popup = data;
-	LISTEN_STATIC(&popup->base->surface->events.commit, commitpopup);
+	PopupListener *pl = ecalloc(1, sizeof(*pl));
+	LISTEN(&popup->base->surface->events.commit, &pl->commit, commitpopup);
+	LISTEN(&popup->base->surface->events.destroy, &pl->destroy, destroypopup);
 }
 
 void
@@ -1719,6 +1929,9 @@ destroylayersurfacenotify(struct wl_listener *listener, void *data)
 	wl_list_remove(&l->destroy.link);
 	wl_list_remove(&l->unmap.link);
 	wl_list_remove(&l->surface_commit.link);
+	if (l->layer_surface && l->layer_surface->surface
+			&& l->layer_surface->surface->data == l->popups)
+		l->layer_surface->surface->data = NULL;
 	wlr_scene_node_destroy(&l->scene->node);
 	wlr_scene_node_destroy(&l->popups->node);
 	free(l);
@@ -1774,6 +1987,7 @@ destroynotify(struct wl_listener *listener, void *data)
 {
 	/* Called when the xdg_toplevel is destroyed. */
 	Client *c = wl_container_of(listener, c, destroy);
+	destroycapture(c);
 	wl_list_remove(&c->destroy.link);
 	wl_list_remove(&c->set_title.link);
 	wl_list_remove(&c->fullscreen.link);
@@ -1812,6 +2026,15 @@ destroypointerconstraint(struct wl_listener *listener, void *data)
 
 	wl_list_remove(&pointer_constraint->destroy.link);
 	free(pointer_constraint);
+}
+
+void
+destroypopup(struct wl_listener *listener, void *data)
+{
+	PopupListener *pl = wl_container_of(listener, pl, destroy);
+	wl_list_remove(&pl->commit.link);
+	wl_list_remove(&pl->destroy.link);
+	free(pl);
 }
 
 void
@@ -1895,6 +2118,7 @@ dwl_ipc_manager_get_output(struct wl_client *client, struct wl_resource *resourc
 	ipc_output->mon = monitor;
 	wl_resource_set_implementation(output_resource, &dwl_output_implementation, ipc_output, dwl_ipc_output_destroy);
 	wl_list_insert(&monitor->dwl_ipc_outputs, &ipc_output->link);
+	ipc_output_count++;
 	dwl_ipc_output_printstatus_to(ipc_output);
 }
 
@@ -1911,27 +2135,39 @@ dwl_ipc_output_destroy(struct wl_resource *resource)
 	if (!ipc_output)
 		return;
 	wl_list_remove(&ipc_output->link);
+	if (ipc_output_count > 0)
+		ipc_output_count--;
 	free(ipc_output);
 }
 
-void
-dwl_ipc_output_printstatus(Monitor *monitor)
+static void
+hash_str128(const char *s, uint64_t *h1, uint64_t *h2, size_t *out_len)
 {
-	DwlIpcOutput *ipc_output;
-	wl_list_for_each(ipc_output, &monitor->dwl_ipc_outputs, link)
-		dwl_ipc_output_printstatus_to(ipc_output);
+	uint64_t a = 14695981039346656037ULL;
+	uint64_t b = 1099511628211ULL;
+	const unsigned char *p = (const unsigned char *)s;
+
+	while (*p) {
+		a = (a ^ *p) * 1099511628211ULL;
+		b = (b * 1315423911ULL) ^ ((uint64_t)*p + (a >> 32));
+		p++;
+	}
+	*h1 = a;
+	*h2 = b;
+	*out_len = (size_t)(p - (const unsigned char *)s);
 }
 
-void
-dwl_ipc_output_printstatus_to(DwlIpcOutput *ipc_output)
+static void
+dwl_ipc_compute_state(Monitor *monitor, DwlIpcState *st,
+		const char **out_title, const char **out_appid)
 {
-	Monitor *monitor = ipc_output->mon;
 	Client *c, *focused;
-	struct { uint32_t state; uint32_t numclients; uint32_t is_focused_client; } t[TAGCOUNT] = {{0}};
-	uint32_t state, tag;
+	uint32_t tag;
 	const char *title, *appid;
+
+	memset(st, 0, sizeof(*st));
 	focused = focustop(monitor);
-	zdwl_ipc_output_v2_send_active(ipc_output->resource, monitor == selmon);
+	st->active = monitor == selmon;
 
 	wl_list_for_each(c, &clients, link) {
 		uint32_t tags;
@@ -1948,41 +2184,92 @@ dwl_ipc_output_printstatus_to(DwlIpcOutput *ipc_output)
 				tag++;
 			tags &= ~(1u << tag);
 #endif
-			t[tag].numclients++;
+			st->tags[tag].numclients++;
 			if (c == focused)
-				t[tag].is_focused_client = 1;
+				st->tags[tag].is_focused_client = 1;
 			if (c->isurgent)
-				t[tag].state |= ZDWL_IPC_OUTPUT_V2_TAG_STATE_URGENT;
+				st->tags[tag].state |= ZDWL_IPC_OUTPUT_V2_TAG_STATE_URGENT;
 		}
 	}
 	for (tag = 0; tag < TAGCOUNT; tag++) {
-		state = t[tag].state;
 		if ((1u << tag) & monitor->tagset[monitor->seltags])
-			state |= ZDWL_IPC_OUTPUT_V2_TAG_STATE_ACTIVE;
-		zdwl_ipc_output_v2_send_tag(ipc_output->resource, tag, state,
-				t[tag].numclients, t[tag].is_focused_client);
+			st->tags[tag].state |= ZDWL_IPC_OUTPUT_V2_TAG_STATE_ACTIVE;
 	}
+
 	title = focused ? client_get_title(focused) : "";
 	appid = focused ? client_get_appid(focused) : "";
+	hash_str128(title, &st->title_h1, &st->title_h2, &st->title_len);
+	hash_str128(appid, &st->appid_h1, &st->appid_h2, &st->appid_len);
 
-	zdwl_ipc_output_v2_send_layout(ipc_output->resource, (uint32_t)(monitor->lt[monitor->sellt] - layouts));
+	st->layout_idx = (uint32_t)(monitor->lt[monitor->sellt] - layouts);
+	memcpy(st->ltsymbol, monitor->ltsymbol, sizeof(st->ltsymbol));
+	if (focused) {
+		st->fullscreen = focused->isfullscreen;
+		st->floating = focused->isfloating;
+		st->focused_geom = focused->geom;
+	}
+	st->valid = 1;
+	*out_title = title;
+	*out_appid = appid;
+}
+
+static void
+dwl_ipc_output_send(DwlIpcOutput *ipc_output, const DwlIpcState *st,
+		const char *title, const char *appid)
+{
+	uint32_t tag;
+	uint32_t ver = wl_resource_get_version(ipc_output->resource);
+
+	zdwl_ipc_output_v2_send_active(ipc_output->resource, st->active);
+	for (tag = 0; tag < TAGCOUNT; tag++) {
+		zdwl_ipc_output_v2_send_tag(ipc_output->resource, tag, st->tags[tag].state,
+				st->tags[tag].numclients, st->tags[tag].is_focused_client);
+	}
+	zdwl_ipc_output_v2_send_layout(ipc_output->resource, st->layout_idx);
 	zdwl_ipc_output_v2_send_title(ipc_output->resource, title);
 	zdwl_ipc_output_v2_send_appid(ipc_output->resource, appid);
-	zdwl_ipc_output_v2_send_layout_symbol(ipc_output->resource, monitor->ltsymbol);
-	if (wl_resource_get_version(ipc_output->resource) >= ZDWL_IPC_OUTPUT_V2_FULLSCREEN_SINCE_VERSION) {
-		zdwl_ipc_output_v2_send_fullscreen(ipc_output->resource, focused ? (uint32_t)focused->isfullscreen : 0);
-	}
-	if (wl_resource_get_version(ipc_output->resource) >= ZDWL_IPC_OUTPUT_V2_FLOATING_SINCE_VERSION) {
-		zdwl_ipc_output_v2_send_floating(ipc_output->resource, focused ? (uint32_t)focused->isfloating : 0);
-	}
-	if (wl_resource_get_version(ipc_output->resource) >= ZDWL_IPC_OUTPUT_V2_FOCUSED_GEOMETRY_SINCE_VERSION) {
+	zdwl_ipc_output_v2_send_layout_symbol(ipc_output->resource, st->ltsymbol);
+	if (ver >= ZDWL_IPC_OUTPUT_V2_FULLSCREEN_SINCE_VERSION)
+		zdwl_ipc_output_v2_send_fullscreen(ipc_output->resource, st->fullscreen);
+	if (ver >= ZDWL_IPC_OUTPUT_V2_FLOATING_SINCE_VERSION)
+		zdwl_ipc_output_v2_send_floating(ipc_output->resource, st->floating);
+	if (ver >= ZDWL_IPC_OUTPUT_V2_FOCUSED_GEOMETRY_SINCE_VERSION) {
 		zdwl_ipc_output_v2_send_focused_geometry(ipc_output->resource,
-				focused ? focused->geom.x : 0,
-				focused ? focused->geom.y : 0,
-				focused ? focused->geom.width : 0,
-				focused ? focused->geom.height : 0);
+				st->focused_geom.x, st->focused_geom.y,
+				st->focused_geom.width, st->focused_geom.height);
 	}
 	zdwl_ipc_output_v2_send_frame(ipc_output->resource);
+}
+
+void
+dwl_ipc_output_printstatus(Monitor *monitor)
+{
+	DwlIpcOutput *ipc_output;
+	DwlIpcState st;
+	const char *title, *appid;
+
+	if (wl_list_empty(&monitor->dwl_ipc_outputs))
+		return;
+
+	dwl_ipc_compute_state(monitor, &st, &title, &appid);
+	if (monitor->ipc_cache.valid
+			&& memcmp(&monitor->ipc_cache, &st, sizeof(st)) == 0)
+		return;
+	monitor->ipc_cache = st;
+
+	wl_list_for_each(ipc_output, &monitor->dwl_ipc_outputs, link)
+		dwl_ipc_output_send(ipc_output, &st, title, appid);
+}
+
+void
+dwl_ipc_output_printstatus_to(DwlIpcOutput *ipc_output)
+{
+	DwlIpcState st;
+	const char *title, *appid;
+
+	dwl_ipc_compute_state(ipc_output->mon, &st, &title, &appid);
+	ipc_output->mon->ipc_cache = st;
+	dwl_ipc_output_send(ipc_output, &st, title, appid);
 }
 
 void
@@ -2524,8 +2811,7 @@ keypress(struct wl_listener *listener, void *data)
 		for (i = 0; i < 2; i++) {
 			const Key *key = keybinding(group->mods, group->keysyms[i]);
 			if (key) {
-				if (event->keycode < LENGTH(consumed))
-					consumed[event->keycode] = 1;
+				CONSUMED_SET(event->keycode);
 				key->func(&key->arg);
 				handled = 1;
 				break;
@@ -2542,9 +2828,9 @@ keypress(struct wl_listener *listener, void *data)
 	if (handled || input_method_keyboard_grab_forward_key(group, event))
 		return;
 
-	if (event->keycode < LENGTH(consumed) && consumed[event->keycode]) {
+	if (CONSUMED_GET(event->keycode)) {
 		if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED)
-			consumed[event->keycode] = 0;
+			CONSUMED_CLEAR(event->keycode);
 		return; /* Don't pass to the client the release event of a handled key-press */
 	}
 	wlr_seat_set_keyboard(seat, &group->wlr_group->keyboard);
@@ -2801,18 +3087,6 @@ motionnotify(uint32_t time, struct wlr_input_device *device, double dx, double d
 	struct wlr_surface *surface = NULL;
 	struct wlr_pointer_constraint_v1 *constraint;
 
-	/* Find the client under the pointer and send the event along. */
-	xytonode(cursor->x, cursor->y, &surface, &c, &l, &sx, &sy);
-
-	if (cursor_mode == CurPressed && !seat->drag
-			&& surface != seat->pointer_state.focused_surface
-			&& toplevel_from_wlr_surface(seat->pointer_state.focused_surface, &w, &focusedl) >= 0) {
-		c = w;
-		surface = seat->pointer_state.focused_surface;
-		sx = cursor->x - (focusedl ? focusedl->scene->node.x : w->geom.x);
-		sy = cursor->y - (focusedl ? focusedl->scene->node.y : w->geom.y);
-	}
-
 	/* time is 0 in internal calls meant to restore pointer focus. */
 	if (time) {
 		wlr_relative_pointer_manager_v1_send_relative_motion(
@@ -2823,10 +3097,11 @@ motionnotify(uint32_t time, struct wlr_input_device *device, double dx, double d
 			cursorconstrain(constraint);
 
 		if (active_constraint && cursor_mode != CurResize && cursor_mode != CurMove) {
-			toplevel_from_wlr_surface(active_constraint->surface, &c, NULL);
-			if (c && active_constraint->surface == seat->pointer_state.focused_surface) {
-				sx = cursor->x - c->geom.x - c->bw;
-				sy = cursor->y - c->geom.y - c->bw;
+			Client *cc = NULL;
+			toplevel_from_wlr_surface(active_constraint->surface, &cc, NULL);
+			if (cc && active_constraint->surface == seat->pointer_state.focused_surface) {
+				sx = cursor->x - cc->geom.x - cc->bw;
+				sy = cursor->y - cc->geom.y - cc->bw;
 				if (wlr_region_confine(&active_constraint->region, sx, sy,
 						sx + dx, sy + dy, &sx_confined, &sy_confined)) {
 					dx = sx_confined - sx;
@@ -2850,7 +3125,7 @@ motionnotify(uint32_t time, struct wlr_input_device *device, double dx, double d
 	if (seat->drag)
 		wlr_scene_node_set_position(&drag_icon->node, (int)round(cursor->x), (int)round(cursor->y));
 
-	/* If we are currently grabbing the mouse, handle and return */
+	/* Skip scene-graph hit-testing while interactively moving or resizing */
 	if (cursor_mode == CurMove) {
 		/* Move the grabbed client to the new position. */
 		nx = (int)round(cursor->x) - grabcx;
@@ -2874,11 +3149,24 @@ motionnotify(uint32_t time, struct wlr_input_device *device, double dx, double d
 		return;
 	}
 
-	/* If there's no client surface under the cursor, set the cursor image to a
-	 * default. This is what makes the cursor image appear when you move it
-	 * off of a client or over its border. */
-	if (!surface && !seat->drag)
+	/* Find the client under the updated pointer coordinates. */
+	xytonode(cursor->x, cursor->y, &surface, &c, &l, &sx, &sy);
+
+	if (cursor_mode == CurPressed && !seat->drag
+			&& surface != seat->pointer_state.focused_surface
+			&& toplevel_from_wlr_surface(seat->pointer_state.focused_surface, &w, &focusedl) >= 0) {
+		c = w;
+		surface = seat->pointer_state.focused_surface;
+		sx = cursor->x - (focusedl ? focusedl->scene->node.x : w->geom.x);
+		sy = cursor->y - (focusedl ? focusedl->scene->node.y : w->geom.y);
+	}
+
+	/* If there's no client surface under the cursor, restore the default cursor
+	 * image once instead of reloading it on every motion event. */
+	if (!surface && !seat->drag && !cursor_is_default) {
 		wlr_cursor_set_xcursor(cursor, cursor_mgr, "default");
+		cursor_is_default = 1;
+	}
 
 	pointerfocus(c, l, surface, sx, sy, time);
 }
@@ -2914,6 +3202,7 @@ moveresize(const Arg *arg)
 		grabcx = (int)round(cursor->x) - grabc->geom.x;
 		grabcy = (int)round(cursor->y) - grabc->geom.y;
 		wlr_cursor_set_xcursor(cursor, cursor_mgr, "all-scroll");
+		cursor_is_default = 0;
 		break;
 	case CurResize:
 		/* Doesn't work for X11 output - the next absolute motion event
@@ -2922,6 +3211,7 @@ moveresize(const Arg *arg)
 				grabc->geom.x + grabc->geom.width,
 				grabc->geom.y + grabc->geom.height);
 		wlr_cursor_set_xcursor(cursor, cursor_mgr, "se-resize");
+		cursor_is_default = 0;
 		break;
 	}
 }
@@ -3061,8 +3351,9 @@ printstatus_flush(void *data)
 void
 printstatus(void)
 {
-	/* Coalesce multiple requests within one event-loop iteration */
-	if (!status_idle)
+	/* Skip idle scheduling when no IPC client is subscribed, and coalesce
+	 * multiple updates within one event-loop iteration. */
+	if (ipc_output_count > 0 && !status_idle)
 		status_idle = wl_event_loop_add_idle(event_loop, printstatus_flush, NULL);
 }
 
@@ -3077,7 +3368,6 @@ powermgrsetmode(struct wl_listener *listener, void *data)
 		return;
 
 	wlr_output_state_init(&state);
-	m->gamma_lut_changed = 1; /* Reapply gamma LUT when re-enabling the output */
 	wlr_output_state_set_enabled(&state, event->mode);
 	/* The output was reconnected while off and was never modeset */
 	if (event->mode && !m->wlr_output->current_mode)
@@ -3226,6 +3516,7 @@ run(char *startup_cmd)
 	 * monitor when displayed here */
 	wlr_cursor_warp_closest(cursor, NULL, cursor->x, cursor->y);
 	wlr_cursor_set_xcursor(cursor, cursor_mgr, "default");
+	cursor_is_default = 1;
 
 	/* Run the Wayland event loop. This does not return until you exit the
 	 * compositor. Starting the backend rigged up all of the necessary event
@@ -3249,9 +3540,11 @@ setcursor(struct wl_listener *listener, void *data)
 	 * use the provided surface as the cursor image. It will set the
 	 * hardware cursor on the output that it's currently on and continue to
 	 * do so as the cursor moves between outputs. */
-	if (event->seat_client == seat->pointer_state.focused_client)
+	if (event->seat_client == seat->pointer_state.focused_client) {
 		wlr_cursor_set_surface(cursor, event->surface,
 				event->hotspot_x, event->hotspot_y);
+		cursor_is_default = 0;
+	}
 }
 
 void
@@ -3263,9 +3556,11 @@ setcursorshape(struct wl_listener *listener, void *data)
 	/* This can be sent by any client, so we check to make sure this one
 	 * actually has pointer focus first. If so, we can tell the cursor to
 	 * use the provided cursor shape. */
-	if (event->seat_client == seat->pointer_state.focused_client)
+	if (event->seat_client == seat->pointer_state.focused_client) {
 		wlr_cursor_set_xcursor(cursor, cursor_mgr,
 				wlr_cursor_shape_v1_name(event->shape));
+		cursor_is_default = (event->shape == WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+	}
 }
 
 void
@@ -3488,7 +3783,9 @@ setup(void)
 	wlr_data_device_manager_create(dpy);
 	wlr_export_dmabuf_manager_v1_create(dpy);
 	wlr_screencopy_manager_v1_create(dpy);
-	wlr_ext_image_copy_capture_manager_v1_create(dpy, 1);
+	image_copy_capture_mgr = wlr_ext_image_copy_capture_manager_v1_create(dpy, 1);
+	wl_signal_add(&image_copy_capture_mgr->events.new_session,
+			&new_image_copy_capture_session);
 	wlr_ext_output_image_capture_source_manager_v1_create(dpy, 1);
 	wlr_data_control_manager_v1_create(dpy);
 	wlr_ext_data_control_manager_v1_create(dpy, 1);
@@ -3623,7 +3920,7 @@ setup(void)
 	wl_signal_add(&seat->events.request_start_drag, &request_start_drag);
 	wl_signal_add(&seat->events.start_drag, &start_drag);
 
-	kb_group = createkeyboardgroup();
+	kb_group = createkeyboardgroup(NULL);
 	wl_list_init(&kb_group->destroy.link);
 
 	output_mgr = wlr_output_manager_v1_create(dpy);
@@ -4075,18 +4372,7 @@ unmapnotify(struct wl_listener *listener, void *data)
 		wlr_ext_foreign_toplevel_handle_v1_destroy(c->foreign_toplevel_handle);
 		c->foreign_toplevel_handle = NULL;
 	}
-	if (c->image_capture_scene) {
-#ifdef XWAYLAND
-		if (c->type != XDGShell && c->capture.image_capture_scene_surface) {
-			wlr_scene_node_destroy(&c->capture.image_capture_scene_surface->buffer->node);
-			c->capture.image_capture_scene_surface = NULL;
-		}
-#endif
-		wlr_scene_node_destroy(&c->image_capture_scene->tree.node);
-		c->image_capture_scene = NULL;
-	}
-	c->capture.image_capture_tree = NULL;
-	c->image_capture_source = NULL;
+	destroycapture(c);
 	wlr_scene_node_destroy(&c->scene->node);
 	client_surface(c)->data = NULL;
 	c->snapshot = NULL;
@@ -4170,10 +4456,6 @@ updatemons(struct wl_listener *listener, void *data)
 		if ((c = focustop(m)) && c->isfullscreen)
 			resize(c, m->m, 0);
 
-		/* Try to re-set the gamma LUT when updating monitors,
-		 * it's only really needed when enabling a disabled output, but meh. */
-		m->gamma_lut_changed = 1;
-
 		config_head->state.x = m->m.x;
 		config_head->state.y = m->m.y;
 
@@ -4255,8 +4537,9 @@ void
 virtualkeyboard(struct wl_listener *listener, void *data)
 {
 	struct wlr_virtual_keyboard_v1 *kb = data;
-	/* virtual keyboards shouldn't share keyboard group */
-	KeyboardGroup *group = createkeyboardgroup();
+	/* virtual keyboards shouldn't share keyboard group, but can share keymap */
+	KeyboardGroup *group = createkeyboardgroup(
+			kb_group ? kb_group->wlr_group->keyboard.keymap : NULL);
 	group->virtual_keyboard = &kb->keyboard;
 	/* Set the keymap to match the group keymap */
 	wlr_keyboard_set_keymap(&kb->keyboard, group->wlr_group->keyboard.keymap);
@@ -4297,8 +4580,8 @@ xytonode(double x, double y, struct wlr_surface **psurface,
 	int layer;
 
 	for (layer = NUM_LAYERS - 1; !surface && !c && layer >= (locked ? LyrBlock : 0); layer--) {
-		if (layer == LyrIMPopup ||
-				!(node = wlr_scene_node_at(&layers[layer]->node, x, y, nx, ny))
+		if (layer == LyrIMPopup || wl_list_empty(&layers[layer]->children)
+				|| !(node = wlr_scene_node_at(&layers[layer]->node, x, y, nx, ny))
 				|| node->type != WLR_SCENE_NODE_BUFFER)
 			continue;
 
@@ -4409,6 +4692,7 @@ createnotifyx11(struct wl_listener *listener, void *data)
 	c->surface.xwayland = xsurface;
 	c->type = X11;
 	c->bw = client_is_unmanaged(c) ? 0 : borderpx;
+	wl_list_init(&c->capture_watchers);
 
 	/* Listen to the various events it can emit */
 	LISTEN(&xsurface->events.associate, &c->associate, associatex11);

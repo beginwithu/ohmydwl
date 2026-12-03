@@ -287,7 +287,7 @@ client_notify_enter(struct wlr_surface *s, struct wlr_keyboard *kb)
 	}
 	for (i = 0; i < kb->num_keycodes; i++) {
 		uint32_t key = kb->keycodes[i];
-		if (key >= LENGTH(consumed) || !consumed[key])
+		if (!CONSUMED_GET(key))
 			filtered[size++] = key;
 	}
 	wlr_seat_keyboard_notify_enter(seat, s, filtered, size, &kb->modifiers);

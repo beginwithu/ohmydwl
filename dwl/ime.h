@@ -356,6 +356,7 @@ handle_keyboard_grab_destroy(struct wl_listener *listener,
 		wl_container_of(listener, relay, keyboard_grab_destroy);
 	struct wlr_input_method_keyboard_grab_v2 *keyboard_grab = data;
 	wl_list_remove(&relay->keyboard_grab_destroy.link);
+	wl_list_init(&relay->keyboard_grab_destroy.link);
 
 	if (keyboard_grab && keyboard_grab->keyboard) {
 		/* Send modifier state to original client */
@@ -381,6 +382,7 @@ handle_input_method_grab_keyboard(struct wl_listener *listener,
 				active_keyboard);
 	}
 
+	wl_list_remove(&relay->keyboard_grab_destroy.link);
 	relay->keyboard_grab_destroy.notify = handle_keyboard_grab_destroy;
 	wl_signal_add(&keyboard_grab->events.destroy, &relay->keyboard_grab_destroy);
 }
@@ -609,6 +611,7 @@ input_method_relay_create(void)
 	struct input_method_relay *relay = ecalloc(1, sizeof(*relay));
 	wl_list_init(&relay->text_inputs);
 	wl_list_init(&relay->popups);
+	wl_list_init(&relay->keyboard_grab_destroy.link);
 	relay->popup_tree = layers[LyrIMPopup];
 
 	relay->new_text_input.notify = handle_new_text_input;
@@ -626,11 +629,37 @@ input_method_relay_create(void)
 void
 input_method_relay_finish(struct input_method_relay *relay)
 {
+	struct text_input *text_input, *ti_tmp;
+	struct input_method_popup *popup, *pop_tmp;
+
 	if (!relay)
 		return;
 	if (relay->focused_surface) {
 		wl_list_remove(&relay->focused_surface_destroy.link);
 		relay->focused_surface = NULL;
+	}
+	wl_list_remove(&relay->keyboard_grab_destroy.link);
+	if (relay->input_method) {
+		wl_list_remove(&relay->input_method_commit.link);
+		wl_list_remove(&relay->input_method_grab_keyboard.link);
+		wl_list_remove(&relay->input_method_new_popup_surface.link);
+		wl_list_remove(&relay->input_method_destroy.link);
+		relay->input_method = NULL;
+	}
+	wl_list_for_each_safe(text_input, ti_tmp, &relay->text_inputs, link) {
+		wl_list_remove(&text_input->enable.link);
+		wl_list_remove(&text_input->disable.link);
+		wl_list_remove(&text_input->commit.link);
+		wl_list_remove(&text_input->destroy.link);
+		wl_list_remove(&text_input->link);
+		free(text_input);
+	}
+	wl_list_for_each_safe(popup, pop_tmp, &relay->popups, link) {
+		wlr_scene_node_destroy(&popup->tree->node);
+		wl_list_remove(&popup->destroy.link);
+		wl_list_remove(&popup->commit.link);
+		wl_list_remove(&popup->link);
+		free(popup);
 	}
 	wl_list_remove(&relay->new_text_input.link);
 	wl_list_remove(&relay->new_input_method.link);
