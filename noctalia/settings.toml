@@ -135,7 +135,7 @@ source = "wallpaper"
 wallpaper_scheme = "m3-monochrome"
 
     [theme.templates]
-    builtin_ids = [ "foot", "gtk3", "gtk4", "kcolorscheme", "qt" ]
+    builtin_ids = [ "foot", "gtk3", "gtk4", "kcolorscheme", "luciole", "qt" ]
     enable_community_templates = false
 
 [wallpaper]
