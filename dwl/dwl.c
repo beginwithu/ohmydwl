@@ -3234,6 +3234,23 @@ resize(Client *c, struct wlr_box geo, int interact)
 	c->geom = geo;
 	applybounds(c, bbox);
 
+	/* Keep tiled windows strictly inside the monitor work area even when
+	 * many windows shrink slots below a client's min_size hint. */
+	if (!interact && !c->isfloating && !c->isfullscreen) {
+		if (c->geom.width > bbox->width)
+			c->geom.width = bbox->width;
+		if (c->geom.height > bbox->height)
+			c->geom.height = bbox->height;
+		if (c->geom.x + c->geom.width > bbox->x + bbox->width)
+			c->geom.x = bbox->x + bbox->width - c->geom.width;
+		if (c->geom.y + c->geom.height > bbox->y + bbox->height)
+			c->geom.y = bbox->y + bbox->height - c->geom.height;
+		if (c->geom.x < bbox->x)
+			c->geom.x = bbox->x;
+		if (c->geom.y < bbox->y)
+			c->geom.y = bbox->y;
+	}
+
 	if ((serial = client_set_size(c, c->geom.width - 2 * c->bw,
 			c->geom.height - 2 * c->bw)))
 		c->resize_serial = serial;
@@ -4189,6 +4206,7 @@ dwindle(Monitor *m)
 {
 	int i, n = 0;
 	int nx, ny, nw, nh;
+	int max_x, max_y, min_w, min_h;
 	int horizontal;
 	int oh = (int)gappoh, ov = (int)gappov, ih = (int)gappih, iv = (int)gappiv;
 	Client *c;
@@ -4206,8 +4224,12 @@ dwindle(Monitor *m)
 
 	nx = m->w.x + oh;
 	ny = m->w.y + ov;
-	nw = MAX(1, m->w.width - 2 * oh);
-	nh = MAX(1, m->w.height - 2 * ov);
+	max_x = m->w.x + m->w.width - oh;
+	max_y = m->w.y + m->w.height - ov;
+	nw = MAX(1, max_x - nx);
+	nh = MAX(1, max_y - ny);
+	min_w = 1 + 2 * (int)borderpx;
+	min_h = 1 + 2 * (int)borderpx;
 
 	horizontal = 1; /* toggle split direction */
 	i = 0;
@@ -4218,20 +4240,26 @@ dwindle(Monitor *m)
 			continue;
 
 		ratio = (c->split_ratio >= 0.1f && c->split_ratio <= 0.9f) ? c->split_ratio : 0.5f;
-		if (i == n - 1) {
-			resize(c, (struct wlr_box){nx, ny, MAX(1, nw), MAX(1, nh)}, 0);
+		if (i == n - 1
+				|| (horizontal && nw < 2 * min_w + iv)
+				|| (!horizontal && nh < 2 * min_h + ih)) {
+			resize(c, (struct wlr_box){nx, ny, MAX(min_w, nw), MAX(min_h, nh)}, 0);
 		} else if (horizontal) {
-			int w = MAX(1, (int)roundf((float)(nw - iv) * ratio));
+			int avail = nw - iv;
+			int w = (int)roundf((float)avail * ratio);
+			w = MAX(min_w, MIN(avail - min_w, w));
 
-			resize(c, (struct wlr_box){nx, ny, w, MAX(1, nh)}, 0);
+			resize(c, (struct wlr_box){nx, ny, w, MAX(min_h, nh)}, 0);
 			nx += w + iv;
-			nw = MAX(1, nw - w - iv);
+			nw = MAX(min_w, max_x - nx);
 		} else {
-			int h = MAX(1, (int)roundf((float)(nh - ih) * ratio));
+			int avail = nh - ih;
+			int h = (int)roundf((float)avail * ratio);
+			h = MAX(min_h, MIN(avail - min_h, h));
 
-			resize(c, (struct wlr_box){nx, ny, MAX(1, nw), h}, 0);
+			resize(c, (struct wlr_box){nx, ny, MAX(min_w, nw), h}, 0);
 			ny += h + ih;
-			nh = MAX(1, nh - h - ih);
+			nh = MAX(min_h, max_y - ny);
 		}
 		horizontal = !horizontal;
 		i++;
