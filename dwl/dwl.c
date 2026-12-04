@@ -592,7 +592,7 @@ applybounds(Client *c, struct wlr_box *bbox)
 	c->geom.width = MAX(1 + 2 * (int)c->bw, c->geom.width);
 	c->geom.height = MAX(1 + 2 * (int)c->bw, c->geom.height);
 
-	if (!c->isfullscreen) {
+	if (c->isfloating && !c->isfullscreen) {
 		struct wlr_box min = {0}, max = {0};
 		client_get_size_hints(c, &max, &min);
 		c->geom.width = MAX(min.width + 2 * (int)c->bw, c->geom.width);
