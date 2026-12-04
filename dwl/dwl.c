@@ -258,6 +258,7 @@ struct Monitor {
 	unsigned int sellt;
 	uint32_t tagset[2];
 	float mfact;
+	float default_mfact;
 	int nmaster;
 	char ltsymbol[16];
 	int asleep;
@@ -1625,7 +1626,7 @@ createmon(struct wl_listener *listener, void *data)
 	if (r) {
 		m->m.x = r->x;
 		m->m.y = r->y;
-		m->mfact = r->mfact;
+		m->mfact = m->default_mfact = r->mfact;
 		m->nmaster = r->nmaster;
 		m->lt[0] = r->lt;
 		m->lt[1] = &layouts[LENGTH(layouts) > 1 && r->lt != &layouts[1]];
@@ -1634,7 +1635,7 @@ createmon(struct wl_listener *listener, void *data)
 		wlr_output_state_set_transform(&state, r->rr);
 	} else {
 		m->m.x = m->m.y = -1;
-		m->mfact = 0.55f;
+		m->mfact = m->default_mfact = 0.55f;
 		m->nmaster = 1;
 		m->lt[0] = &layouts[0];
 		m->lt[1] = &layouts[LENGTH(layouts) > 1];
@@ -3555,6 +3556,10 @@ void
 setfloating(Client *c, int floating)
 {
 	c->isfloating = floating;
+	if (floating) {
+		c->split_ratio = 0.0f;
+		c->cfact = 0.0f;
+	}
 	/* If in floating layout do not change the client's layer */
 	if (!c->mon || !client_surface(c)->mapped || !c->mon->lt[c->mon->sellt]->arrange)
 		return;
@@ -3614,6 +3619,8 @@ setmon(Client *c, Monitor *m, uint32_t newtags)
 		return;
 	c->mon = m;
 	c->prev = c->geom;
+	c->split_ratio = 0.0f;
+	c->cfact = 0.0f;
 
 	/* Scene graph sends surface leave/enter events on move and resize */
 	if (oldmon)
@@ -4010,6 +4017,10 @@ tag(const Arg *arg)
 	if (!sel || (arg->ui & TAGMASK) == 0)
 		return;
 
+	if ((arg->ui & TAGMASK) != sel->tags) {
+		sel->split_ratio = 0.0f;
+		sel->cfact = 0.0f;
+	}
 	sel->tags = arg->ui & TAGMASK;
 	focusclient(focustop(selmon), NULL, 1);
 	arrange(selmon);
@@ -4034,6 +4045,8 @@ tile(Monitor *m)
 			n++;
 		}
 	}
+	if (n <= m->nmaster)
+		m->mfact = m->default_mfact;
 	if (n == 0)
 		return;
 
@@ -4051,6 +4064,10 @@ tile(Monitor *m)
 		float cf;
 		if (!VISIBLEON(c, m) || c->isfloating || c->isfullscreen)
 			continue;
+		if (i < m->nmaster && MIN(n, m->nmaster) == 1)
+			c->cfact = 0.0f;
+		else if (i >= m->nmaster && n - m->nmaster == 1)
+			c->cfact = 0.0f;
 		cf = c->cfact > 0.0f ? c->cfact : 1.0f;
 		if (i < m->nmaster) {
 			r = MIN(n, m->nmaster) - i;
@@ -4272,6 +4289,8 @@ dwindle(Monitor *m)
 		if (!VISIBLEON(c, m) || c->isfloating || c->isfullscreen)
 			continue;
 
+		if (i == n - 1)
+			c->split_ratio = 0.0f;
 		ratio = (c->split_ratio >= 0.1f && c->split_ratio <= 0.9f) ? c->split_ratio : 0.5f;
 		if (i == n - 1
 				|| (horizontal && nw < 2 * min_w + iv)
