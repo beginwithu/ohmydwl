@@ -140,8 +140,8 @@ static const enum libinput_config_tap_button_map button_map = LIBINPUT_CONFIG_TA
 
 /* commands */
 static const char *termcmd[] = { "foot", NULL };
-static const char *browser[] = { "brave-origin", NULL };
-static const char *browser_private[] = { "brave-origin", "--incognito", NULL };
+static const char *browser[] = { "brave", NULL };
+static const char *browser_private[] = { "brave", "--incognito", NULL };
 static const char *file[] = {"luciole", NULL };
 static const char *menucmd[] = { "noctalia", "msg", "panel-toggle", "launcher", NULL };
 static const char *clipboard[] = { "noctalia", "msg", "panel-toggle", "clipboard", NULL };
