@@ -60,6 +60,7 @@
 #include <wlr/types/wlr_session_lock_v1.h>
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_tearing_control_v1.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
@@ -479,6 +480,7 @@ static struct wlr_virtual_keyboard_manager_v1 *virtual_keyboard_mgr;
 static struct wlr_virtual_pointer_manager_v1 *virtual_pointer_mgr;
 static struct wlr_cursor_shape_manager_v1 *cursor_shape_mgr;
 static struct wlr_output_power_manager_v1 *power_mgr;
+static struct wlr_tearing_control_manager_v1 *tearing_control_mgr;
 static struct wlr_ext_foreign_toplevel_list_v1 *foreign_toplevel_list;
 static struct wlr_ext_image_copy_capture_manager_v1 *image_copy_capture_mgr;
 static struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1 *ext_foreign_toplevel_image_capture_source_manager_v1;
@@ -3173,6 +3175,20 @@ quit(const Arg *arg)
 	wl_display_terminate(dpy);
 }
 
+static int
+client_wants_tearing(Client *c)
+{
+	struct wlr_surface *s;
+	if (!tearing_allowed || !c || !c->isfullscreen)
+		return 0;
+	if (force_tearing)
+		return 1;
+	if (!tearing_control_mgr || !(s = client_surface(c)))
+		return 0;
+	return wlr_tearing_control_manager_v1_surface_hint_from_surface(
+			tearing_control_mgr, s) == WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC;
+}
+
 void
 rendermon(struct wl_listener *listener, void *data)
 {
@@ -3180,12 +3196,26 @@ rendermon(struct wl_listener *listener, void *data)
 	 * generally at the output's refresh rate (e.g. 60Hz). */
 	Monitor *m = wl_container_of(listener, m, frame);
 	struct timespec now;
+	Client *c = focustop(m);
 
 	if (!wlr_scene_output_needs_frame(m->scene_output)) {
 		return;
 	}
 
-	wlr_scene_output_commit(m->scene_output, NULL);
+	if (client_wants_tearing(c)) {
+		struct wlr_output_state pending;
+		wlr_output_state_init(&pending);
+		if (wlr_scene_output_build_state(m->scene_output, &pending, NULL)) {
+			pending.tearing_page_flip = true;
+			if (!wlr_output_test_state(m->wlr_output, &pending))
+				pending.tearing_page_flip = false;
+			wlr_output_commit_state(m->wlr_output, &pending);
+		}
+		wlr_output_state_finish(&pending);
+	} else {
+		wlr_scene_output_commit(m->scene_output, NULL);
+	}
+
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	wlr_scene_output_send_frame_done(m->scene_output, &now);
 }
@@ -3735,6 +3765,9 @@ setup(void)
 
 	power_mgr = wlr_output_power_manager_v1_create(dpy);
 	wl_signal_add(&power_mgr->events.set_mode, &output_power_mgr_set_mode);
+
+	if (tearing_allowed)
+		tearing_control_mgr = wlr_tearing_control_manager_v1_create(dpy, 1);
 
 	/* Creates an output layout, which is a wlroots utility for working with an
 	 * arrangement of screens in a physical layout. */

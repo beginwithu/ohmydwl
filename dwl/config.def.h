@@ -14,7 +14,9 @@ static const unsigned int gappiv           = 3; /* vert inner gap between window
 static const unsigned int gappoh           = 5; /* horiz outer gap between windows and screen edge */
 static const unsigned int gappov           = 5; /* vert outer gap between windows and screen edge */
 static const unsigned int snap             = 32; /* snap pixel */
-static const int adaptive_sync         = 0;  /* 1 = enable VRR (FreeSync/G-Sync) if the monitor supports it */
+static const int adaptive_sync             = 0;  /* 1 = enable VRR (FreeSync/G-Sync) if the monitor supports it */
+static const int tearing_allowed           = 1;  /* 1 = allow tearing page-flips for fullscreen clients that request it */
+static const int force_tearing             = 0;  /* 1 = allow tearing on all fullscreen windows even without client hint */
 static const float rootcolor[]             = COLOR(0x222222ff);
 /* This conforms to the xdg-protocol. Set the alpha to zero to restore the old behavior */
 static const float fullscreen_bg[]         = {0.0f, 0.0f, 0.0f, 1.0f}; /* You can also use glsl colors */
