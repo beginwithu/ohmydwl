@@ -9,6 +9,7 @@
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/wait.h>
@@ -26,8 +27,6 @@
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_control_v1.h>
 #include <wlr/types/wlr_data_device.h>
-#include <wlr/types/wlr_drm.h>
-#include <wlr/types/wlr_export_dmabuf_v1.h>
 #include <wlr/types/wlr_ext_data_control_v1.h>
 #include <wlr/types/wlr_ext_image_capture_source_v1.h>
 #include <wlr/types/wlr_ext_image_copy_capture_v1.h>
@@ -56,14 +55,12 @@
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_seat.h>
-#include <wlr/types/wlr_server_decoration.h>
 #include <wlr/types/wlr_session_lock_v1.h>
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_tearing_control_v1.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
-#include <wlr/types/wlr_virtual_pointer_v1.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
@@ -87,7 +84,6 @@
 #define VISIBLEON(C, M)         ((M) && (C)->mon == (M) && ((C)->tags & (M)->tagset[(M)->seltags]))
 #define TAGMASK                 ((1u << TAGCOUNT) - 1)
 #define LISTEN(E, L, H)         wl_signal_add((E), ((L)->notify = (H), (L)))
-#define LISTEN_STATIC(E, H)     do { struct wl_listener *_l = ecalloc(1, sizeof(*_l)); _l->notify = (H); wl_signal_add((E), _l); } while (0)
 
 /* enums */
 enum { CurNormal, CurPressed, CurMove, CurResize }; /* cursor */
@@ -223,7 +219,6 @@ typedef struct {
 } DwlIpcTagState;
 
 typedef struct {
-	DwlIpcTagState tags[31]; /* sized for max TAGCOUNT (31) */
 	struct wlr_box focused_geom;
 	uint64_t title_h1, title_h2;
 	uint64_t appid_h1, appid_h2;
@@ -235,7 +230,10 @@ typedef struct {
 	uint32_t floating;
 	char ltsymbol[16];
 	uint8_t valid;
+	DwlIpcTagState tags[31]; /* sized for max TAGCOUNT (31); only [0..TAGCOUNT) used */
 } DwlIpcState;
+
+#define IPC_STATE_SIZE (offsetof(DwlIpcState, tags) + (TAGCOUNT) * sizeof(DwlIpcTagState))
 
 struct Monitor {
 	struct wl_list link;
@@ -261,7 +259,8 @@ struct Monitor {
 	float default_mfact;
 	int nmaster;
 	char ltsymbol[16];
-	int asleep;
+	uint8_t asleep;
+	uint8_t tearing_unsupported;
 };
 
 typedef struct {
@@ -445,7 +444,6 @@ static void updatetitle(struct wl_listener *listener, void *data);
 static void urgent(struct wl_listener *listener, void *data);
 static void view(const Arg *arg);
 static void virtualkeyboard(struct wl_listener *listener, void *data);
-static void virtualpointer(struct wl_listener *listener, void *data);
 static Monitor *xytomon(double x, double y);
 static void xytonode(double x, double y, struct wlr_surface **psurface,
 		Client **pc, LayerSurface **pl, double *nx, double *ny);
@@ -477,7 +475,6 @@ static struct wlr_idle_inhibit_manager_v1 *idle_inhibit_mgr;
 static struct wlr_layer_shell_v1 *layer_shell;
 static struct wlr_output_manager_v1 *output_mgr;
 static struct wlr_virtual_keyboard_manager_v1 *virtual_keyboard_mgr;
-static struct wlr_virtual_pointer_manager_v1 *virtual_pointer_mgr;
 static struct wlr_cursor_shape_manager_v1 *cursor_shape_mgr;
 static struct wlr_output_power_manager_v1 *power_mgr;
 static struct wlr_tearing_control_manager_v1 *tearing_control_mgr;
@@ -535,7 +532,6 @@ static struct wl_listener layout_change = {.notify = updatemons};
 static struct wl_listener new_idle_inhibitor = {.notify = createidleinhibitor};
 static struct wl_listener new_input_device = {.notify = inputdevice};
 static struct wl_listener new_virtual_keyboard = {.notify = virtualkeyboard};
-static struct wl_listener new_virtual_pointer = {.notify = virtualpointer};
 static struct wl_listener new_pointer_constraint = {.notify = createpointerconstraint};
 static struct wl_listener new_output = {.notify = createmon};
 static struct wl_listener new_xdg_toplevel = {.notify = createnotify};
@@ -765,6 +761,8 @@ arrange(Monitor *m)
 	if (!m->wlr_output->enabled)
 		return;
 
+	m->tearing_unsupported = 0;
+
 	wl_list_for_each(c, &clients, link) {
 		if (c->mon == m)
 			client_set_suspended(c, !VISIBLEON(c, m) && !c->capture_refs);
@@ -810,6 +808,8 @@ arrangelayers(Monitor *m)
 	};
 	if (!m->wlr_output->enabled)
 		return;
+
+	m->tearing_unsupported = 0;
 
 	/* Arrange exclusive surfaces from top->bottom */
 	for (i = 3; i >= 0; i--)
@@ -1284,7 +1284,6 @@ cleanuplisteners(void)
 	wl_list_remove(&layout_change.link);
 	wl_list_remove(&new_input_device.link);
 	wl_list_remove(&new_virtual_keyboard.link);
-	wl_list_remove(&new_virtual_pointer.link);
 	wl_list_remove(&new_pointer_constraint.link);
 	wl_list_remove(&new_output.link);
 	wl_list_remove(&new_xdg_toplevel.link);
@@ -1492,8 +1491,9 @@ void
 createidleinhibitor(struct wl_listener *listener, void *data)
 {
 	struct wlr_idle_inhibitor_v1 *idle_inhibitor = data;
-	LISTEN_STATIC(&idle_inhibitor->events.destroy, destroyidleinhibitor);
+	struct wl_listener *destroy_listener = ecalloc(1, sizeof(*destroy_listener));
 
+	LISTEN(&idle_inhibitor->events.destroy, destroy_listener, destroyidleinhibitor);
 	checkidleinhibitor(NULL);
 }
 
@@ -2087,7 +2087,7 @@ dwl_ipc_compute_state(Monitor *monitor, DwlIpcState *st,
 	uint32_t tag;
 	const char *title, *appid;
 
-	memset(st, 0, sizeof(*st));
+	memset(st, 0, IPC_STATE_SIZE);
 	focused = focustop(monitor);
 	st->active = monitor == selmon;
 
@@ -2175,9 +2175,9 @@ dwl_ipc_output_printstatus(Monitor *monitor)
 
 	dwl_ipc_compute_state(monitor, &st, &title, &appid);
 	if (monitor->ipc_cache.valid
-			&& memcmp(&monitor->ipc_cache, &st, sizeof(st)) == 0)
+			&& memcmp(&monitor->ipc_cache, &st, IPC_STATE_SIZE) == 0)
 		return;
-	monitor->ipc_cache = st;
+	memcpy(&monitor->ipc_cache, &st, IPC_STATE_SIZE);
 
 	wl_list_for_each(ipc_output, &monitor->dwl_ipc_outputs, link)
 		dwl_ipc_output_send(ipc_output, &st, title, appid);
@@ -2190,7 +2190,7 @@ dwl_ipc_output_printstatus_to(DwlIpcOutput *ipc_output)
 	const char *title, *appid;
 
 	dwl_ipc_compute_state(ipc_output->mon, &st, &title, &appid);
-	ipc_output->mon->ipc_cache = st;
+	memcpy(&ipc_output->mon->ipc_cache, &st, IPC_STATE_SIZE);
 	dwl_ipc_output_send(ipc_output, &st, title, appid);
 }
 
@@ -2856,8 +2856,10 @@ motionnotify(uint32_t time, struct wlr_input_device *device, double dx, double d
 				relative_pointer_mgr, seat, (uint64_t)time * 1000,
 				dx, dy, dx_unaccel, dy_unaccel);
 
-		wl_list_for_each(constraint, &pointer_constraints->constraints, link)
-			cursorconstrain(constraint);
+		if (!wl_list_empty(&pointer_constraints->constraints)) {
+			wl_list_for_each(constraint, &pointer_constraints->constraints, link)
+				cursorconstrain(constraint);
+		}
 
 		if (active_constraint && cursor_mode != CurResize && cursor_mode != CurMove) {
 			Client *cc = NULL;
@@ -2879,8 +2881,13 @@ motionnotify(uint32_t time, struct wlr_input_device *device, double dx, double d
 		wlr_cursor_move(cursor, device, dx, dy);
 		wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
 
-		/* Update selmon (even while dragging a window) */
-		if (sloppyfocus)
+		/* Update selmon (even while dragging a window); skip layout lookup
+		 * when cursor stays inside the current monitor's bounds. */
+		if (sloppyfocus && (!selmon
+				|| cursor->x < selmon->m.x
+				|| cursor->x >= selmon->m.x + selmon->m.width
+				|| cursor->y < selmon->m.y
+				|| cursor->y >= selmon->m.y + selmon->m.height))
 			selmon = xytomon(cursor->x, cursor->y);
 	}
 
@@ -3032,6 +3039,7 @@ outputmgrapplyortest(struct wlr_output_configuration_v1 *config, int test)
 		/* Ensure displays previously disabled by wlr-output-power-management-v1
 		 * are properly handled*/
 		m->asleep = 0;
+		m->tearing_unsupported = 0;
 		setmonoff(wlr_output, !config_head->state.enabled);
 
 		/* Don't move monitors if position wouldn't change. This avoids
@@ -3140,6 +3148,7 @@ powermgrsetmode(struct wl_listener *listener, void *data)
 	wlr_output_state_finish(&state);
 
 	m->asleep = !event->mode;
+	m->tearing_unsupported = 0;
 	updatemons(NULL, NULL);
 }
 
@@ -3176,13 +3185,15 @@ rendermon(struct wl_listener *listener, void *data)
 		return;
 	}
 
-	if (client_wants_tearing(c)) {
+	if (!m->tearing_unsupported && client_wants_tearing(c)) {
 		struct wlr_output_state pending;
 		wlr_output_state_init(&pending);
 		if (wlr_scene_output_build_state(m->scene_output, &pending, NULL)) {
 			pending.tearing_page_flip = true;
-			if (!wlr_output_test_state(m->wlr_output, &pending))
+			if (!wlr_output_test_state(m->wlr_output, &pending)) {
 				pending.tearing_page_flip = false;
+				m->tearing_unsupported = 1;
+			}
 			wlr_output_commit_state(m->wlr_output, &pending);
 		}
 		wlr_output_state_finish(&pending);
@@ -3219,6 +3230,9 @@ void
 requestmonstate(struct wl_listener *listener, void *data)
 {
 	struct wlr_output_event_request_state *event = data;
+	Monitor *m = event->output->data;
+	if (m)
+		m->tearing_unsupported = 0;
 	wlr_output_commit_state(event->output, event->state);
 	updatemons(NULL, NULL);
 }
@@ -3697,7 +3711,6 @@ setup(void)
 	wlr_renderer_init_wl_shm(drw, dpy);
 
 	if (wlr_renderer_get_texture_formats(drw, WLR_BUFFER_CAP_DMABUF)) {
-		wlr_drm_create(dpy, drw);
 		wlr_scene_set_linux_dmabuf_v1(scene,
 				wlr_linux_dmabuf_v1_create_with_renderer(dpy, 5, drw));
 	}
@@ -3722,7 +3735,6 @@ setup(void)
 	compositor = wlr_compositor_create(dpy, 6, drw);
 	wlr_subcompositor_create(dpy);
 	wlr_data_device_manager_create(dpy);
-	wlr_export_dmabuf_manager_v1_create(dpy);
 	wlr_screencopy_manager_v1_create(dpy);
 	image_copy_capture_mgr = wlr_ext_image_copy_capture_manager_v1_create(dpy, 1);
 	wl_signal_add(&image_copy_capture_mgr->events.new_session,
@@ -3798,10 +3810,7 @@ setup(void)
 	wl_signal_add(&ext_foreign_toplevel_image_capture_source_manager_v1->events.new_request,
 			&new_foreign_toplevel_capture_request);
 
-	/* Use decoration protocols to negotiate server-side decorations */
-	wlr_server_decoration_manager_set_default_mode(
-			wlr_server_decoration_manager_create(dpy),
-			WLR_SERVER_DECORATION_MANAGER_MODE_SERVER);
+	/* Use xdg-decoration to negotiate server-side decorations */
 	xdg_decoration_mgr = wlr_xdg_decoration_manager_v1_create(dpy);
 	wl_signal_add(&xdg_decoration_mgr->events.new_toplevel_decoration, &new_xdg_decoration);
 
@@ -3853,9 +3862,6 @@ setup(void)
 	virtual_keyboard_mgr = wlr_virtual_keyboard_manager_v1_create(dpy);
 	wl_signal_add(&virtual_keyboard_mgr->events.new_virtual_keyboard,
 			&new_virtual_keyboard);
-	virtual_pointer_mgr = wlr_virtual_pointer_manager_v1_create(dpy);
-    wl_signal_add(&virtual_pointer_mgr->events.new_virtual_pointer,
-            &new_virtual_pointer);
 
 	seat = wlr_seat_create(dpy, "seat0");
 	wl_signal_add(&seat->events.request_set_cursor, &request_cursor);
@@ -4501,18 +4507,6 @@ virtualkeyboard(struct wl_listener *listener, void *data)
 	/* Add the new keyboard to the group */
 	wlr_keyboard_group_add_keyboard(group->wlr_group, &kb->keyboard);
 	wlr_seat_set_capabilities(seat, seat->capabilities | WL_SEAT_CAPABILITY_KEYBOARD);
-}
-
-void
-virtualpointer(struct wl_listener *listener, void *data)
-{
-	struct wlr_virtual_pointer_v1_new_pointer_event *event = data;
-	struct wlr_input_device *device = &event->new_pointer->pointer.base;
-
-	wlr_cursor_attach_input_device(cursor, device);
-	if (event->suggested_output)
-		wlr_cursor_map_input_to_output(cursor, device, event->suggested_output);
-	wlr_seat_set_capabilities(seat, seat->capabilities | WL_SEAT_CAPABILITY_POINTER);
 }
 
 Monitor *
