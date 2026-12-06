@@ -261,6 +261,7 @@ struct Monitor {
 	char ltsymbol[16];
 	uint8_t asleep;
 	uint8_t tearing_unsupported;
+	uint8_t vrr_unsupported;
 };
 
 typedef struct {
@@ -331,7 +332,9 @@ static void checkidleinhibitor(struct wlr_surface *exclude);
 static void cleanup(void);
 static void cleanupmon(struct wl_listener *listener, void *data);
 static void cleanuplisteners(void);
+static int client_occluded_by_fullscreen(Client *c);
 static void closemon(Monitor *m);
+static void updatefullscreenlayers(Monitor *m);
 static void commitlayersurfacenotify(struct wl_listener *listener, void *data);
 static void commitlocksurface(struct wl_listener *listener, void *data);
 static void commitnotify(struct wl_listener *listener, void *data);
@@ -764,8 +767,10 @@ arrange(Monitor *m)
 	m->tearing_unsupported = 0;
 
 	wl_list_for_each(c, &clients, link) {
-		if (c->mon == m)
-			client_set_suspended(c, !VISIBLEON(c, m) && !c->capture_refs);
+		if (c->mon == m) {
+			int visible = VISIBLEON(c, m) && !client_occluded_by_fullscreen(c);
+			client_set_suspended(c, !visible && !c->capture_refs);
+		}
 	}
 
 	snprintf(m->ltsymbol, sizeof(m->ltsymbol), "%s", m->lt[m->sellt]->symbol);
@@ -823,6 +828,8 @@ arrangelayers(Monitor *m)
 	/* Arrange non-exclusive surfaces from top->bottom */
 	for (i = 3; i >= 0; i--)
 		arrangelayer(m, &m->layers[i], &usable_area, 0);
+
+	updatefullscreenlayers(m);
 
 	/* Find topmost keyboard interactive layer that has indicated it wants
 	 * exclusive access to the keyboard, if such a layer exists */
@@ -1004,7 +1011,8 @@ capturecleanupidle(void *data)
 
 	destroycapture(c);
 	if (c->mon && client_surface(c) && client_surface(c)->mapped)
-		client_set_suspended(c, !VISIBLEON(c, c->mon));
+		client_set_suspended(c, !(VISIBLEON(c, c->mon)
+				&& !client_occluded_by_fullscreen(c)));
 }
 
 void
@@ -1663,12 +1671,14 @@ createmon(struct wl_listener *listener, void *data)
 
 	/* Optional VRR: only applied if the output accepts it, so a monitor
 	 * without support is never left in a failed state. */
-	if (adaptive_sync && wlr_output->enabled && wlr_output->adaptive_sync_supported) {
+	if (adaptive_sync == 1 && wlr_output->enabled && wlr_output->adaptive_sync_supported) {
 		struct wlr_output_state vrr;
 		wlr_output_state_init(&vrr);
 		wlr_output_state_set_adaptive_sync_enabled(&vrr, 1);
 		if (wlr_output_test_state(wlr_output, &vrr))
 			wlr_output_commit_state(wlr_output, &vrr);
+		else
+			m->vrr_unsupported = 1;
 		wlr_output_state_finish(&vrr);
 	}
 
@@ -2315,6 +2325,9 @@ focusclient(Client *c, LayerSurface *l, int lift)
 		wl_list_insert(&fstack, &c->flink);
 		selmon = c->mon;
 		c->isurgent = 0;
+		if (c->mon && (c->isfullscreen
+				|| (old_c && old_c->mon == c->mon && old_c->isfullscreen)))
+			transactionschedule();
 
 		/* Don't change border color if there is an exclusive focus or we are
 		 * handling a drag operation */
@@ -3040,6 +3053,7 @@ outputmgrapplyortest(struct wlr_output_configuration_v1 *config, int test)
 		 * are properly handled*/
 		m->asleep = 0;
 		m->tearing_unsupported = 0;
+		m->vrr_unsupported = 0;
 		setmonoff(wlr_output, !config_head->state.enabled);
 
 		/* Don't move monitors if position wouldn't change. This avoids
@@ -3180,19 +3194,36 @@ rendermon(struct wl_listener *listener, void *data)
 	Monitor *m = wl_container_of(listener, m, frame);
 	struct timespec now;
 	Client *c = focustop(m);
+	int want_tearing, fs_vrr, want_vrr;
 
 	if (!wlr_scene_output_needs_frame(m->scene_output)) {
 		return;
 	}
 
-	if (!m->tearing_unsupported && client_wants_tearing(c)) {
+	want_tearing = !m->tearing_unsupported && client_wants_tearing(c);
+	fs_vrr = (c && c->isfullscreen);
+	want_vrr = adaptive_sync == 2 && !m->vrr_unsupported
+			&& m->wlr_output->adaptive_sync_supported
+			&& (fs_vrr != (m->wlr_output->adaptive_sync_status
+				== WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED));
+
+	if (want_tearing || want_vrr) {
 		struct wlr_output_state pending;
 		wlr_output_state_init(&pending);
 		if (wlr_scene_output_build_state(m->scene_output, &pending, NULL)) {
-			pending.tearing_page_flip = true;
-			if (!wlr_output_test_state(m->wlr_output, &pending)) {
-				pending.tearing_page_flip = false;
-				m->tearing_unsupported = 1;
+			if (want_vrr) {
+				wlr_output_state_set_adaptive_sync_enabled(&pending, fs_vrr);
+				if (!wlr_output_test_state(m->wlr_output, &pending)) {
+					pending.committed &= ~WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED;
+					m->vrr_unsupported = 1;
+				}
+			}
+			if (want_tearing) {
+				pending.tearing_page_flip = true;
+				if (!wlr_output_test_state(m->wlr_output, &pending)) {
+					pending.tearing_page_flip = false;
+					m->tearing_unsupported = 1;
+				}
 			}
 			wlr_output_commit_state(m->wlr_output, &pending);
 		}
@@ -4127,6 +4158,49 @@ toggleview(const Arg *arg)
 	printstatus();
 }
 
+int
+client_occluded_by_fullscreen(Client *c)
+{
+	Client *fs, *p;
+
+	if (!c || !c->mon || fullscreen_bg[3] < 1.0f)
+		return 0;
+	fs = focustop(c->mon);
+	if (!fs || !fs->isfullscreen)
+		return 0;
+	if (c == fs || c->isfullscreen)
+		return 0;
+	for (p = client_get_parent(c); p; p = client_get_parent(p)) {
+		if (p == fs || p->isfullscreen)
+			return 0;
+	}
+	return 1;
+}
+
+void
+updatefullscreenlayers(Monitor *m)
+{
+	Client *fs = focustop(m);
+	LayerSurface *l;
+	int i, hide_layers;
+
+	if (!m->wlr_output->enabled)
+		return;
+
+	wlr_scene_node_set_enabled(&m->fullscreen_bg->node, fs && fs->isfullscreen);
+	hide_layers = (fullscreen_bg[3] >= 1.0f && fs && fs->isfullscreen);
+
+	for (i = ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND; i <= ZWLR_LAYER_SHELL_V1_LAYER_TOP; i++) {
+		wl_list_for_each(l, &m->layers[i], link) {
+			int hide = hide_layers
+					&& l->layer_surface->current.keyboard_interactive
+						!= ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
+			wlr_scene_node_set_enabled(&l->scene->node, !hide);
+			wlr_scene_node_set_enabled(&l->popups->node, !hide);
+		}
+	}
+}
+
 void
 transactionapply(void)
 {
@@ -4142,18 +4216,20 @@ transactionapply(void)
 	ghosts.size = 0;
 
 	wl_list_for_each(c, &clients, link) {
+		int visible;
 		c->resize_serial = 0;
 		if (!c->mon)
 			continue;
+		visible = VISIBLEON(c, c->mon) && !client_occluded_by_fullscreen(c);
 		if (c->mon->wlr_output->enabled)
-			wlr_scene_node_set_enabled(&c->scene->node, VISIBLEON(c, c->mon));
+			wlr_scene_node_set_enabled(&c->scene->node, visible);
+		client_set_suspended(c, !visible && !c->capture_refs);
 		applygeom(c);
 	}
 
 	wl_list_for_each(m, &mons, link) {
 		if (m->wlr_output->enabled)
-			wlr_scene_node_set_enabled(&m->fullscreen_bg->node,
-					(c = focustop(m)) && c->isfullscreen);
+			updatefullscreenlayers(m);
 	}
 
 	motionnotify(0, NULL, 0, 0, 0, 0);
