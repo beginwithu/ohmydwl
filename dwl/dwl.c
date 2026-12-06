@@ -2321,12 +2321,13 @@ focusclient(Client *c, LayerSurface *l, int lift)
 
 	/* Put the new client atop the focus stack and select its monitor */
 	if (c && !client_is_unmanaged(c)) {
+		Client *prev_top = c->mon ? focustop(c->mon) : NULL;
 		wl_list_remove(&c->flink);
 		wl_list_insert(&fstack, &c->flink);
 		selmon = c->mon;
 		c->isurgent = 0;
-		if (c->mon && (c->isfullscreen
-				|| (old_c && old_c->mon == c->mon && old_c->isfullscreen)))
+		if (c->mon && prev_top != c
+				&& ((prev_top && prev_top->isfullscreen) || c->isfullscreen))
 			transactionschedule();
 
 		/* Don't change border color if there is an exclusive focus or we are
@@ -3163,6 +3164,7 @@ powermgrsetmode(struct wl_listener *listener, void *data)
 
 	m->asleep = !event->mode;
 	m->tearing_unsupported = 0;
+	m->vrr_unsupported = 0;
 	updatemons(NULL, NULL);
 }
 
@@ -3200,12 +3202,14 @@ rendermon(struct wl_listener *listener, void *data)
 		return;
 	}
 
-	want_tearing = !m->tearing_unsupported && client_wants_tearing(c);
 	fs_vrr = (c && c->isfullscreen);
 	want_vrr = adaptive_sync == 2 && !m->vrr_unsupported
 			&& m->wlr_output->adaptive_sync_supported
 			&& (fs_vrr != (m->wlr_output->adaptive_sync_status
 				== WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED));
+	/* DRM/KMS rejects async tearing flips combined with a VRR property change
+	 * in the same atomic commit; apply VRR on the transition frame first. */
+	want_tearing = !want_vrr && !m->tearing_unsupported && client_wants_tearing(c);
 
 	if (want_tearing || want_vrr) {
 		struct wlr_output_state pending;
@@ -3262,8 +3266,10 @@ requestmonstate(struct wl_listener *listener, void *data)
 {
 	struct wlr_output_event_request_state *event = data;
 	Monitor *m = event->output->data;
-	if (m)
+	if (m) {
 		m->tearing_unsupported = 0;
+		m->vrr_unsupported = 0;
+	}
 	wlr_output_commit_state(event->output, event->state);
 	updatemons(NULL, NULL);
 }
@@ -4168,10 +4174,10 @@ client_occluded_by_fullscreen(Client *c)
 	fs = focustop(c->mon);
 	if (!fs || !fs->isfullscreen)
 		return 0;
-	if (c == fs || c->isfullscreen)
+	if (c == fs)
 		return 0;
 	for (p = client_get_parent(c); p; p = client_get_parent(p)) {
-		if (p == fs || p->isfullscreen)
+		if (p == fs)
 			return 0;
 	}
 	return 1;
@@ -4245,7 +4251,9 @@ transactioncheck(void *data)
 
 	/* Hidden clients don't have to redraw before the layout is shown */
 	wl_list_for_each(c, &clients, link) {
-		if (c->resize_serial && VISIBLEON(c, c->mon) && c->mon->wlr_output->enabled) {
+		if (c->resize_serial && VISIBLEON(c, c->mon)
+				&& !client_occluded_by_fullscreen(c)
+				&& c->mon->wlr_output->enabled) {
 			if (!transaction_waiting) {
 				/* Don't restart the timer on updates of the pending
 				 * layout, so the delay is bounded */
