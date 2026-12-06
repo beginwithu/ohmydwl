@@ -31,7 +31,7 @@ static int log_level = WLR_ERROR;
 
 /* Autostart */
 static const char *const autostart[] = {
-	"sh", "-c", "dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE && (command -v gnome-keyring-daemon >/dev/null 2>&1 && gnome-keyring-daemon --start --components=pkcs11,secrets || true) && systemctl --user restart xdg-desktop-portal-wlr xdg-desktop-portal-gtk xdg-desktop-portal", NULL,
+	"sh", "-c", "dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME && (command -v gnome-keyring-daemon >/dev/null 2>&1 && gnome-keyring-daemon --start --components=pkcs11,secrets || true) && systemctl --user restart xdg-desktop-portal-wlr xdg-desktop-portal-gtk xdg-desktop-portal", NULL,
 	"noctalia", NULL,
 	NULL /* terminate */
 };
