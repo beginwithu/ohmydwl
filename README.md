@@ -27,17 +27,18 @@ static const MonitorRule monrules[] = {
 - `rate = 0.0f`: highest refresh rate available for that resolution.
 - `rate` matches fixed modes within +/-1.0 Hz (e.g. `144.0f` matches `143.98 Hz`), tries a custom mode if none match, and falls back to preferred on failure.
 
-## Install (Arch Linux)
+## Install (Arch Linux / CachyOS)
 
 ```sh
 ./install.sh
 ```
 
-Installs dependencies (including `noctalia`, `adw-gtk-theme`, `qt6ct`, `gnome-keyring`, PipeWire, and `xdg-desktop-portal-*`), builds `dwl` and `ohmydwl-share-picker`, installs the session and portal configs, sets dark mode defaults for GTK3, GTK4, `gsettings`, and `qt6ct`, and copies `noctalia/settings.toml` to `~/.local/state/noctalia/settings.toml`.
+Installs dependencies (including `noctalia`, `foot`, `luciole`, `brave-origin-bin`, `adw-gtk-theme`, `qt6ct`, `qt6-wayland`, `gnome-keyring`, PipeWire audio, and `xdg-desktop-portal-*`), builds `dwl` and `ohmydwl-share-picker`, installs the session and portal configs, sets dark mode defaults for GTK3, GTK4, `gsettings`, and `qt6ct`, and copies `noctalia/settings.toml` to `~/.local/state/noctalia/settings.toml` on first install.
 
 Flags:
 - `--deps-only`: install packages only.
-- `--reset-config`: recreate `dwl/config.h` from `dwl/config.def.h` before building.
+- `--reset-config`: recreate `dwl/config.h` from `dwl/config.def.h` and overwrite `~/.local/state/noctalia/settings.toml`.
+- `--native`: compile with `-march=native` for this machine.
 
 Manual build:
 
