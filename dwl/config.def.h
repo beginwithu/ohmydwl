@@ -15,7 +15,7 @@ static const unsigned int gappov           = 5; /* vert outer gap between window
 static const unsigned int snap             = 32; /* snap pixel */
 static const int adaptive_sync             = 2;  /* 0 = off, 1 = always on, 2 = automatic (fullscreen only) if supported */
 static const int tearing_allowed           = 1;  /* 1 = allow tearing page-flips for fullscreen clients that request it */
-static const int force_tearing             = 1;  /* 1 = allow tearing on all fullscreen windows even without client hint */
+static const int force_tearing             = 0;  /* 1 = allow tearing on all fullscreen windows even without client hint */
 static const float rootcolor[]             = COLOR(0x222222ff);
 /* This conforms to the xdg-protocol. Set the alpha to zero to restore the old behavior */
 static const float fullscreen_bg[]         = {0.0f, 0.0f, 0.0f, 1.0f}; /* You can also use glsl colors */
@@ -31,8 +31,12 @@ static int log_level = WLR_ERROR;
 
 /* Autostart */
 static const char *const autostart[] = {
-	"sh", "-c", "dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME && (command -v gnome-keyring-daemon >/dev/null 2>&1 && gnome-keyring-daemon --start --components=pkcs11,secrets || true) && systemctl --user restart xdg-desktop-portal-wlr xdg-desktop-portal-gtk xdg-desktop-portal", NULL,
-	"noctalia", NULL,
+	"sh", "-c",
+	"dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME ELECTRON_OZONE_PLATFORM_HINT 2>/dev/null || true; "
+	"(command -v gnome-keyring-daemon >/dev/null 2>&1 && gnome-keyring-daemon --start --components=pkcs11,secrets || true); "
+	"(systemctl --user stop xdg-desktop-portal-wlr xdg-desktop-portal-gtk 2>/dev/null; systemctl --user restart xdg-desktop-portal 2>/dev/null) & "
+	"exec noctalia",
+	NULL,
 	NULL /* terminate */
 };
 
@@ -137,8 +141,8 @@ static const enum libinput_config_tap_button_map button_map = LIBINPUT_CONFIG_TA
 
 /* commands */
 static const char *termcmd[] = { "foot", NULL };
-static const char *browser[] = { "brave", NULL };
-static const char *browser_private[] = { "brave", "--incognito", NULL };
+static const char *browser[] = { "sh", "-c", "command -v brave-origin >/dev/null 2>&1 && exec brave-origin || exec brave", NULL };
+static const char *browser_private[] = { "sh", "-c", "command -v brave-origin >/dev/null 2>&1 && exec brave-origin --incognito || exec brave --incognito", NULL };
 static const char *file[] = {"luciole", NULL };
 static const char *menucmd[] = { "noctalia", "msg", "panel-toggle", "launcher", NULL };
 static const char *clipboard[] = { "noctalia", "msg", "panel-toggle", "clipboard", NULL };

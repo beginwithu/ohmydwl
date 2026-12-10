@@ -260,7 +260,7 @@ struct Monitor {
 	int nmaster;
 	char ltsymbol[16];
 	uint8_t asleep;
-	uint8_t tearing_unsupported;
+	uint8_t tearing_fails;
 	uint8_t vrr_unsupported;
 };
 
@@ -764,7 +764,7 @@ arrange(Monitor *m)
 	if (!m->wlr_output->enabled)
 		return;
 
-	m->tearing_unsupported = 0;
+	m->tearing_fails = 0;
 
 	wl_list_for_each(c, &clients, link) {
 		if (c->mon == m) {
@@ -814,7 +814,7 @@ arrangelayers(Monitor *m)
 	if (!m->wlr_output->enabled)
 		return;
 
-	m->tearing_unsupported = 0;
+	m->tearing_fails = 0;
 
 	/* Arrange exclusive surfaces from top->bottom */
 	for (i = 3; i >= 0; i--)
@@ -2200,7 +2200,6 @@ dwl_ipc_output_printstatus_to(DwlIpcOutput *ipc_output)
 	const char *title, *appid;
 
 	dwl_ipc_compute_state(ipc_output->mon, &st, &title, &appid);
-	memcpy(&ipc_output->mon->ipc_cache, &st, IPC_STATE_SIZE);
 	dwl_ipc_output_send(ipc_output, &st, title, appid);
 }
 
@@ -2490,6 +2489,7 @@ gpureset(struct wl_listener *listener, void *data)
 	struct wlr_renderer *old_drw = drw;
 	struct wlr_allocator *old_alloc = alloc;
 	struct Monitor *m;
+	Client *c;
 	if (!(drw = wlr_renderer_autocreate(backend)))
 		die("couldn't recreate renderer");
 
@@ -2504,6 +2504,9 @@ gpureset(struct wl_listener *listener, void *data)
 	wl_list_for_each(m, &mons, link) {
 		wlr_output_init_render(m->wlr_output, alloc, drw);
 	}
+
+	wl_list_for_each(c, &clients, link)
+		destroycapture(c);
 
 	wlr_allocator_destroy(old_alloc);
 	wlr_renderer_destroy(old_drw);
@@ -3053,7 +3056,7 @@ outputmgrapplyortest(struct wlr_output_configuration_v1 *config, int test)
 		/* Ensure displays previously disabled by wlr-output-power-management-v1
 		 * are properly handled*/
 		m->asleep = 0;
-		m->tearing_unsupported = 0;
+		m->tearing_fails = 0;
 		m->vrr_unsupported = 0;
 		setmonoff(wlr_output, !config_head->state.enabled);
 
@@ -3163,7 +3166,7 @@ powermgrsetmode(struct wl_listener *listener, void *data)
 	wlr_output_state_finish(&state);
 
 	m->asleep = !event->mode;
-	m->tearing_unsupported = 0;
+	m->tearing_fails = 0;
 	m->vrr_unsupported = 0;
 	updatemons(NULL, NULL);
 }
@@ -3178,7 +3181,7 @@ static int
 client_wants_tearing(Client *c)
 {
 	struct wlr_surface *s;
-	if (!tearing_allowed || !c || !c->isfullscreen)
+	if (locked || !tearing_allowed || !c || !c->isfullscreen)
 		return 0;
 	if (force_tearing)
 		return 1;
@@ -3202,14 +3205,14 @@ rendermon(struct wl_listener *listener, void *data)
 		return;
 	}
 
-	fs_vrr = (c && c->isfullscreen);
+	fs_vrr = (!locked && c && c->isfullscreen);
 	want_vrr = adaptive_sync == 2 && !m->vrr_unsupported
 			&& m->wlr_output->adaptive_sync_supported
 			&& (fs_vrr != (m->wlr_output->adaptive_sync_status
 				== WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED));
 	/* DRM/KMS rejects async tearing flips combined with a VRR property change
 	 * in the same atomic commit; apply VRR on the transition frame first. */
-	want_tearing = !want_vrr && !m->tearing_unsupported && client_wants_tearing(c);
+	want_tearing = !want_vrr && m->tearing_fails < 3 && client_wants_tearing(c);
 
 	if (want_tearing || want_vrr) {
 		struct wlr_output_state pending;
@@ -3226,7 +3229,9 @@ rendermon(struct wl_listener *listener, void *data)
 				pending.tearing_page_flip = true;
 				if (!wlr_output_test_state(m->wlr_output, &pending)) {
 					pending.tearing_page_flip = false;
-					m->tearing_unsupported = 1;
+					m->tearing_fails++;
+				} else {
+					m->tearing_fails = 0;
 				}
 			}
 			wlr_output_commit_state(m->wlr_output, &pending);
@@ -3267,7 +3272,7 @@ requestmonstate(struct wl_listener *listener, void *data)
 	struct wlr_output_event_request_state *event = data;
 	Monitor *m = event->output->data;
 	if (m) {
-		m->tearing_unsupported = 0;
+		m->tearing_fails = 0;
 		m->vrr_unsupported = 0;
 	}
 	wlr_output_commit_state(event->output, event->state);
@@ -3292,10 +3297,11 @@ resize(Client *c, struct wlr_box geo, int interact)
 	/* Keep tiled windows strictly inside the monitor work area even when
 	 * many windows shrink slots below a client's min_size hint. */
 	if (!interact && !c->isfloating && !c->isfullscreen) {
+		int min_dim = 1 + 2 * (int)c->bw;
 		if (c->geom.width > bbox->width)
-			c->geom.width = bbox->width;
+			c->geom.width = MAX(min_dim, bbox->width);
 		if (c->geom.height > bbox->height)
-			c->geom.height = bbox->height;
+			c->geom.height = MAX(min_dim, bbox->height);
 		if (c->geom.x + c->geom.width > bbox->x + bbox->width)
 			c->geom.x = bbox->x + bbox->width - c->geom.width;
 		if (c->geom.y + c->geom.height > bbox->y + bbox->height)
@@ -4201,8 +4207,9 @@ updatefullscreenlayers(Monitor *m)
 			int hide = hide_layers
 					&& l->layer_surface->current.keyboard_interactive
 						!= ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
-			wlr_scene_node_set_enabled(&l->scene->node, !hide);
-			wlr_scene_node_set_enabled(&l->popups->node, !hide);
+			int show = l->mapped && !hide;
+			wlr_scene_node_set_enabled(&l->scene->node, show);
+			wlr_scene_node_set_enabled(&l->popups->node, show);
 		}
 	}
 }

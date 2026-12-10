@@ -35,7 +35,8 @@ CC = cc
 
 # Portable and light: -O2 builds smaller and faster on older CPUs than -O3,
 # and section GC drops unused code. Works on any x86-64/ARM machine.
-# For a build used only on this machine, add -march=native to CFLAGS.
+# Pass EXTRA_CFLAGS="-march=native" (or ./install.sh --native) for a machine-local build.
 CFLAGS  = -O2 -pipe -flto=auto -fno-plt -fomit-frame-pointer \
-	-ffunction-sections -fdata-sections -fno-math-errno -fno-trapping-math
-LDFLAGS = -flto=auto -Wl,-O1 -Wl,--as-needed -Wl,--gc-sections -s
+	-ffunction-sections -fdata-sections -fno-math-errno -fno-trapping-math \
+	$(EXTRA_CFLAGS)
+LDFLAGS = -flto=auto -Wl,-O1 -Wl,--as-needed -Wl,--gc-sections -s $(EXTRA_LDFLAGS)
