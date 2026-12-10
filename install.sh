@@ -26,19 +26,13 @@ pkgs=(
 	xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk
 	xdg-utils xdg-user-dirs gnome-keyring libsecret upower
 	bubblewrap slurp grim wl-clipboard dbus
-	noctalia foot luciole
+	noctalia foot luciole brave-origin-bin
 	ttf-jetbrains-mono-nerd noto-fonts-emoji
 )
 
 grep -qi 10de /sys/bus/pci/devices/*/vendor 2>/dev/null && pkgs+=(libva-nvidia-driver)
-pacman -Si brave-origin-bin >/dev/null 2>&1 && pkgs+=(brave-origin-bin)
 
 pacman -T "${pkgs[@]}" >/dev/null 2>&1 || sudo pacman -S --needed "${pkgs[@]}"
-
-if ! pacman -T brave-origin-bin >/dev/null 2>&1; then
-	helper=$(command -v paru || command -v yay || true)
-	[[ -n $helper ]] && "$helper" -S --needed brave-origin-bin || echo "install brave-origin-bin from AUR" >&2
-fi
 
 (( deps_only )) && exit 0
 

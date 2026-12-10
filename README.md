@@ -1,6 +1,6 @@
 # OHMYDWL
 
-`dwl` config with:
+Personal `dwl` build with:
 
 - [alwayscenter](https://github.com/beginwithu/dwl-patch/blob/main/alwayscenter/alwayscenter.patch)
 - [autostart](https://github.com/beginwithu/dwl-patch/blob/main/autostart/autostart.patch)
@@ -9,7 +9,7 @@
 - [swapandfocusdir](https://github.com/beginwithu/dwl-patch/blob/main/swapandfocusdir/swapandfocusdir.patch)
 - [vanitygaps](https://github.com/beginwithu/dwl-patch/blob/main/vanitygaps/vanitygaps.patch)
 - monitor resolution and refresh rate (`Hz`) in `dwl/config.def.h`
-- `ohmydwl-share-picker` (GTK4 screen/window picker with live previews for `xdg-desktop-portal-wlr`)
+- `ohmydwl-share-picker`, a GTK4 screen and window picker for `xdg-desktop-portal-wlr`
 
 ## Monitor resolution and Hz
 
@@ -23,22 +23,25 @@ static const MonitorRule monrules[] = {
 };
 ```
 
-- `resx = 0, resy = 0`: monitor preferred resolution.
-- `rate = 0.0f`: highest refresh rate available for that resolution.
-- `rate` matches fixed modes within +/-1.0 Hz (e.g. `144.0f` matches `143.98 Hz`), tries a custom mode if none match, and falls back to preferred on failure.
+- `resx = 0, resy = 0`: use the monitor's preferred resolution.
+- `rate = 0.0f`: use the highest refresh rate available at that resolution.
+- `rate` matches fixed modes within +/-1.0 Hz (for example `144.0f` matches `143.98 Hz`), tries a custom mode if none match, and falls back to the preferred mode on failure.
 
-## Install (Arch Linux / CachyOS)
+## Install
+
+For CachyOS (or Arch with the CachyOS repo):
 
 ```sh
 ./install.sh
 ```
 
-Installs dependencies (including `noctalia`, `foot`, `luciole`, `brave-origin-bin`, `adw-gtk-theme`, `qt6ct`, `qt6-wayland`, `gnome-keyring`, PipeWire audio, and `xdg-desktop-portal-*`), builds `dwl` and `ohmydwl-share-picker`, installs the session and portal configs, sets dark mode defaults for GTK3, GTK4, `gsettings`, and `qt6ct`, and copies `noctalia/settings.toml` to `~/.local/state/noctalia/settings.toml` on first install.
+This installs the packages from `install.sh`, builds `dwl` and `ohmydwl-share-picker`, sets up the portals and dark theme defaults, and copies `noctalia/settings.toml` on first run.
 
 Flags:
-- `--deps-only`: install packages only.
-- `--reset-config`: recreate `dwl/config.h` from `dwl/config.def.h` and overwrite `~/.local/state/noctalia/settings.toml`.
-- `--native`: compile with `-march=native` for this machine.
+
+- `--deps-only`: install packages only
+- `--reset-config`: rebuild `dwl/config.h` from `dwl/config.def.h` and overwrite `noctalia/settings.toml`
+- `--native`: compile with `-march=native`
 
 Manual build:
 
